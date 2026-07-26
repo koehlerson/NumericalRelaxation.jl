@@ -1551,7 +1551,7 @@ Minimizes [`polish_energy`](@ref) over the tree parameters `p` (mutated in place
 optimizer `opt`, which holds all hyperparameters. Every method is monotone: the returned
 energy is never above the initial one.
 """
-function polish_minimize!(opt::CompassSearch, p::Vector{T}, offsets::Dict{Int,Int}, F::Tensor{2,dim,T}, admissible::AFUN, W::FUN, xargs::Vararg{Any,XN}) where {dim,T,AFUN,FUN,XN}
+function polish_minimize!(opt::CompassSearch, p::Vector{T}, offsets::Dict{Int,Int}, F::Tensor{2,dim,T}, admissible::AFUN, W::FUN, xargs::Vararg{Any,XN}; ws=nothing) where {dim,T,AFUN,FUN,XN}
     E = q -> polish_energy(q, offsets, 1, F, admissible, W, xargs...)
     return _compass_core!(E, p, offsets, _nangles(Val(dim)), opt.steptol, opt.maxsweeps)
 end
@@ -1741,7 +1741,7 @@ end
     return u
 end
 
-function polish_minimize!(opt::Adam, p::Vector{T}, offsets::Dict{Int,Int}, F::Tensor{2,dim,T}, admissible::AFUN, W::FUN, xargs::Vararg{Any,XN}) where {dim,T,AFUN,FUN,XN}
+function polish_minimize!(opt::Adam, p::Vector{T}, offsets::Dict{Int,Int}, F::Tensor{2,dim,T}, admissible::AFUN, W::FUN, xargs::Vararg{Any,XN}; ws=nothing) where {dim,T,AFUN,FUN,XN}
     E = q -> polish_energy(q, offsets, 1, F, admissible, W, xargs...)
     na = _nangles(Val(dim))
     n = length(p)
@@ -1794,7 +1794,7 @@ function polish_minimize!(opt::Adam, p::Vector{T}, offsets::Dict{Int,Int}, F::Te
     return best_f
 end
 
-function polish_minimize!(opt::NonLocalNewton, p::Vector{T}, offsets::Dict{Int,Int}, F::Tensor{2,dim,T}, admissible::AFUN, W::FUN, xargs::Vararg{Any,XN}) where {dim,T,AFUN,FUN,XN}
+function polish_minimize!(opt::NonLocalNewton, p::Vector{T}, offsets::Dict{Int,Int}, F::Tensor{2,dim,T}, admissible::AFUN, W::FUN, xargs::Vararg{Any,XN}; ws=nothing) where {dim,T,AFUN,FUN,XN}
     E = q -> polish_energy(q, offsets, 1, F, admissible, W, xargs...)
     n = length(p)
     k = opt.k > 0 ? opt.k : 3n
