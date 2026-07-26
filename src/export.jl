@@ -14,10 +14,6 @@ export
     NonLocalNewton,
     AnalyticGradient,
     ADGradient,
-    AbstractLeafObjective,
-    leafduals,
-    LabeledDensity,
-    LabeledConstraint,
 #convexification buffers
     ConvexificationBuffer1D,
     AdaptiveConvexificationBuffer1D,
