@@ -252,6 +252,69 @@ end
     end
 end
 
+@testset "SharedLinePlanes" begin
+    W_KSD(F) = norm(F) ≥ √2 - 1 ? (1+norm(F)^2) : (2*√2*norm(F))
+    W_fail(F) = (trC = norm(F)^2; detC = det(F)^2; (trC^2 - 2detC - 18trC + 162)*((sqrt(trC)-1)^2 + 1))
+    E(i,j) = basevec(Vec{2},i) ⊗ basevec(Vec{2},j)
+    wells = [E(1,1)+E(2,2), E(1,1)-E(2,2), -E(1,1)+E(2,1), -E(1,1)-E(2,1)]
+    W_fourwell(F, c=1.0) = c*minimum(norm(F - P)^2 for P in wells)
+    start, stop = ones(Tensor{2,2})*-3, ones(Tensor{2,2})*3
+    slp = SharedLinePlanes(start, stop; GLcheck=false, h=0.05)
+    buffer = build_buffer(slp)
+    @test buffer isa SharedLinePlanesBuffer
+
+    # second-order laminate HROC misses (level-wise optimal splits)
+    bt = convexify(slp, buffer, W_KSD, Tensor{2,2}([-0.35 0.0; 0.0 -0.45]))
+    @test isapprox(NumericalRelaxation.eval(bt, W_KSD)[3], 1.285, atol=1e-8)
+    @test NumericalRelaxation.checkintegrity(bt)
+    # counter example of the HROC paper: non-optimal intermediate laminate
+    bt = convexify(slp, buffer, W_fail, zero(Tensor{2,2}))
+    @test isapprox(NumericalRelaxation.eval(bt, W_fail)[3], 0.0, atol=1e-8)
+    @test NumericalRelaxation.checkintegrity(bt)
+    # branch-dependent inner directions need the shared-line combination; xargs are passed through
+    bt = convexify(slp, buffer, W_fourwell, zero(Tensor{2,2}), 2.0)
+    @test isapprox(NumericalRelaxation.eval(bt, W_fourwell, 2.0)[3], 0.0, atol=1e-8)
+    @test length(buffer.active) == 2
+    # restricting to the planes of the previous laminate reproduces the value
+    F = Tensor{2,2}([0.3 0.1; -0.1 0.4])
+    bt = convexify(slp, buffer, W_multi, F)
+    Wr = NumericalRelaxation.eval(bt, W_multi)[3]
+    @test isapprox(Wr, W_multi_rc(F), atol=1e-6)
+    bt = convexify(slp, buffer, W_multi, F; planes=copy(buffer.active))
+    @test NumericalRelaxation.eval(bt, W_multi)[3] ≈ Wr
+    # no relaxation: single node
+    bt = convexify(slp, buffer, W_multi, Tensor{2,2}([1.5 0.0; 0.0 0.5]))
+    @test count(bt.active) == 1
+    # fixed direction pool
+    slp_pool = SharedLinePlanes(start, stop; GLcheck=false, h=0.1, planes=DirectionPoolPlanes(ParametrizedR1Directions(2)))
+    bt = convexify(slp_pool, build_buffer(slp_pool), W_multi, F)
+    @test isapprox(NumericalRelaxation.eval(bt, W_multi)[3], 0.0, atol=1e-6)
+
+    @testset "microstructure catalogue" begin
+        ξ, η, ζ = 1.0425, 0.0194, 0.9178
+        frames = ((1,2,3,+1), (1,2,3,-1), (2,1,3,+1), (2,1,3,-1), (3,1,2,+1), (3,1,2,-1))
+        Us = map(frames) do (i, j, k, s)
+            a = (basevec(Vec{3}, i) + s*basevec(Vec{3}, j))/√2; b = basevec(Vec{3}, k); c = (basevec(Vec{3}, i) - s*basevec(Vec{3}, j))/√2
+            (ξ + η)*(a ⊗ a) + ζ*(b ⊗ b) + (ξ - η)*(c ⊗ c)
+        end
+        sols = twin_solutions(Us[1], Us[5]; tol=1e-6)
+        @test length(sols) == 2
+        Q, a, n = first(sols)
+        @test isapprox(Q' ⋅ Q, one(Q), atol=1e-10) && det(Q) > 0
+        @test isapprox(Q ⋅ Us[5] - Us[1], a ⊗ n, atol=1e-10)
+        catalogue = microstructure_catalogue(collect(Us))
+        @test length(catalogue.planes) == 256
+        # frame-indifferent multiwell energy with stress-free wells at I and Uᵢ
+        W_wells(F) = min(norm(tdot(F) - one(F))^2, minimum(norm(tdot(F) - tdot(U))^2 for U in Us))
+        I3 = one(Tensor{2,3})
+        slp3 = SharedLinePlanes(I3 - 0.3*ones(Tensor{2,3}), I3 + 0.3*ones(Tensor{2,3}); planes=catalogue, L=0.3, h=0.015)
+        Ftwin = Us[1] + 0.5*(a ⊗ n)
+        bt = convexify(slp3, build_buffer(slp3), W_wells, Ftwin)
+        @test NumericalRelaxation.eval(bt, W_wells)[3] < 1e-2 * W_wells(Ftwin)
+        @test NumericalRelaxation.checkintegrity(bt)
+    end
+end
+
 @testset "Adaptive Convexification" begin
     ac = AdaptiveGrahamScan(
             interval=[0.001,5.0],

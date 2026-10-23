@@ -14,6 +14,7 @@ abstract type AbstractConvexificationBuffer end
 
 include("utils.jl")
 include("convexify.jl")
+include("planes.jl")
 include("derivative.jl")
 include("export.jl")
 

@@ -4,6 +4,12 @@ export
     AdaptiveGrahamScan,
     R1Convexification,
     HROC,
+    SharedLinePlanes,
+    SVDCartesianPlanes,
+    DirectionPoolPlanes,
+    CataloguePlanes,
+    microstructure_catalogue,
+    twin_solutions,
     BinaryLaminationTree,
     PolyConvexification,
 #polish optimizers
@@ -19,6 +25,7 @@ export
     AdaptiveConvexificationBuffer1D,
     R1ConvexificationBuffer,
     HROCBuffer,
+    SharedLinePlanesBuffer,
     PolyConvexificationBuffer,
     build_buffer,
 #convexification functions
