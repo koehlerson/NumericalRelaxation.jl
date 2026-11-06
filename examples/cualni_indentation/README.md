@@ -53,3 +53,13 @@ Per run (`relaxed`, `unrelaxed`) and load step:
 `postprocess.jl` writes `force_depth.pdf/.tex` (force and energy normalized by `E₀ = V₀ C₁₁`, `F₀ = E₀/R` as in
 Fig. 9 of the paper) and `microstructure_section.pdf/.tex` (martensite fraction, laminate order and the active
 well of the unrelaxed run on the symmetry plane at maximum depth).
+
+`compare_afo.jl` compares with the paper: `afo_fig9.pdf/.tex` (energy and force against depth, each normalized by
+its own unrelaxed value at 0.375 mm, with the AFO curves digitized from their Fig. 9) and `afo_fig78.pdf/.tex`
+(deformed symmetry section at 0.15 and 0.375 mm with energy density, active well and laminate rank, as in their
+Figs. 7 and 8). It also prints the relaxed/unrelaxed ratios and the laminates next to the contact axis.
+
+`laminate_insets.jl` draws the laminates at the Gauss points closest to the insets of the paper's Fig. 8
+(`afo_fig8_insets.pdf/.tex`). Each laminate tree is laid out on a unit-cube RVE (period half the edge at the root,
+a quarter of that per level), and the leaf deformation gradients are L2-projected onto a continuous displacement
+with one corner fixed. The RVEs are also written as VTU files (displacement, well, F) to `output/laminate_insets`.
