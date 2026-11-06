@@ -5,8 +5,10 @@
 # replaces every s-line and every t-line by its lower convex hull until nothing changes (the line-hull
 # iteration of the grid scheme restricted to one 2D slice). Planes that share a direction intersect in
 # a line through F; along such a shared line the pointwise minimum of their relaxed values is hulled
-# once more, so that every point of the line may use its own inner direction. Every value is the
-# energy of an explicit laminate, hence an upper bound of the rank-one convex envelope.
+# once more, so that every point of the line may use its own inner direction. With `recursion` the
+# search is repeated at the nodes of the laminate with the planes centred there, so that inner
+# laminates may leave the planes through F at any level. Every value is the energy of an explicit
+# laminate, hence an upper bound of the rank-one convex envelope.
 ############################################################
 
 abstract type AbstractPlaneSet end
@@ -95,13 +97,17 @@ function candidate_planes!(out::Vector{NTuple{2,Tensor{2,dim,T,N}}}, set::Catalo
 end
 
 @doc raw"""
-    SharedLinePlanes(start::Tensor{2,dim}, stop::Tensor{2,dim}; planes=SVDCartesianPlanes(), L, h=0.05, maxlevel=10, GLcheck=true, maxsweeps=200, tol=1e-10)
+    SharedLinePlanes(start::Tensor{2,dim}, stop::Tensor{2,dim}; planes=SVDCartesianPlanes(), L, h=0.05, maxlevel=10, GLcheck=true, maxsweeps=200, tol=1e-10, recursion=0)
 
 Shared-line plane convexification. Every candidate plane ``\boldsymbol{F} + s\boldsymbol{A} + t\boldsymbol{B}`` (rank-one ``\boldsymbol{A}, \boldsymbol{B}``, ``|\boldsymbol{A}| = |\boldsymbol{B}| = 1``)
 is sampled on the grid ``s, t \in [-L, L]`` with spacing `h` and relaxed by alternating 1D lower convex hulls along ``s`` and ``t`` to a fixed point.
 Planes sharing a direction are combined along their common line through ``\boldsymbol{F}`` by the pointwise minimum and one further hull,
 so that the branches of a laminate may use different inner directions. The candidate planes are given by `planes`
 ([`SVDCartesianPlanes`](@ref), [`DirectionPoolPlanes`](@ref) or [`CataloguePlanes`](@ref)).
+
+The planes all pass through ``\boldsymbol{F}``, so below the shared line every branch stays in one plane. With `recursion` ``> 0`` the search
+is repeated at the nodes ``\boldsymbol{G}`` of the laminate with the candidate planes centred at ``\boldsymbol{G}``; a lower energy replaces the
+subtree of the node (which is itself refined with `recursion - 1`). The laminate energy only decreases, at the cost of one search per node.
 
 Plane points outside the box `[start, stop]` (entrywise) and, with `GLcheck`, points with ``\det \boldsymbol{F} \leq 10^{-6}`` are inadmissible.
 `L` defaults to the largest box width, so that the whole box can be reached from any point inside it.
@@ -117,6 +123,7 @@ The result is an explicit laminate (a [`BinaryLaminationTree`](@ref) with at mos
 - `endF::Vector{T}`
 - `maxsweeps::Int`
 - `tol::T`
+- `recursion::Int`
 """
 struct SharedLinePlanes{dimp,T,P<:AbstractPlaneSet} <: AbstractConvexification
     planes::P
@@ -128,11 +135,13 @@ struct SharedLinePlanes{dimp,T,P<:AbstractPlaneSet} <: AbstractConvexification
     endF::Vector{T}
     maxsweeps::Int
     tol::T
+    recursion::Int
 end
 
 function SharedLinePlanes(start::Tensor{2,dimp,T}, stop::Tensor{2,dimp,T}; planes=SVDCartesianPlanes(), L=maximum((stop - start).data),
-                          h=0.05, maxlevel=10, GLcheck=true, maxsweeps=200, tol=1e-10) where {dimp,T}
-    return SharedLinePlanes{dimp,T,typeof(planes)}(planes, T(L), T(h), maxlevel, GLcheck, collect(start.data), collect(stop.data), maxsweeps, T(tol))
+                          h=0.05, maxlevel=10, GLcheck=true, maxsweeps=200, tol=1e-10, recursion=0) where {dimp,T}
+    return SharedLinePlanes{dimp,T,typeof(planes)}(planes, T(L), T(h), maxlevel, GLcheck, collect(start.data), collect(stop.data), maxsweeps, T(tol),
+                                                   recursion)
 end
 
 @doc raw"""
@@ -333,13 +342,49 @@ function _line_to_plane(buffer, k, i)
     return buffer.lineaxis[k][i] == 1 ? (p, ip, c, 1) : (p, c, ip, 2)
 end
 
-function BinaryLaminationTree(slp::SharedLinePlanes, buffer::SharedLinePlanesBuffer, W::FUN, F::Tensor{2,dim,T,N}, xargs::Vararg{Any,XN};
-                              planes::Union{Nothing,AbstractVector{Int}}=nothing) where {dim,T,N,FUN,XN}
-    level = slp.maxlevel
-    bt = _make_tree(Tensor{2,dim,T,N}, level)
-    _setnode!(bt, 1, BinaryLaminationTreeNode(F, zero(T), one(T), level + 1))
-    empty!(buffer.active)
+# ξ-weighted leaf energy of the subtree rooted at node i
+function _subtree_energy(bt, i, W::FUN, xargs::Vararg{Any,XN}) where {FUN,XN}
+    isleaf(bt, i) && return W(bt.nodes[i].F, xargs...)
+    ξ = bt.nodes[plus_idx(i)].ξ
+    return (1 - ξ) * _subtree_energy(bt, minus_idx(i), W, xargs...) + ξ * _subtree_energy(bt, plus_idx(i), W, xargs...)
+end
 
+function _clear_subtree!(bt, i)
+    for c in (minus_idx(i), plus_idx(i))
+        (c ≤ length(bt.active) && bt.active[c]) || continue
+        _clear_subtree!(bt, c)
+        bt.active[c] = false
+    end
+end
+
+# copy the descendants of node j of `src` below node i of `bt`
+function _copy_subtree!(bt, i, src, j)
+    haschildren(src, j) || return
+    for (cb, cs) in ((minus_idx(i), minus_idx(j)), (plus_idx(i), plus_idx(j)))
+        n = src.nodes[cs]
+        _setnode!(bt, cb, BinaryLaminationTreeNode(n.F, n.W, n.ξ, max(bt.nodes[i].level - 1, 0)))
+        _copy_subtree!(bt, cb, src, cs)
+    end
+end
+
+# re-centred search at node i: the planes through the node itself replace its subtree if they give a lower energy,
+# otherwise the children are tried
+function _recenter!(bt, slp, buffer, W::FUN, i, r, xargs::Vararg{Any,XN}) where {FUN,XN}
+    (r ≤ 0 || _heapdepth(i) ≥ slp.maxlevel) && return
+    Ei = _subtree_energy(bt, i, W, xargs...)
+    sub = BinaryLaminationTree(slp, buffer, W, bt.nodes[i].F, xargs...; recursion=r - 1)
+    if haschildren(sub, 1) && _subtree_energy(sub, 1, W, xargs...) < Ei - slp.tol * (1 + abs(Ei))
+        _clear_subtree!(bt, i)
+        _copy_subtree!(bt, i, sub, 1)
+    elseif haschildren(bt, i)
+        _recenter!(bt, slp, buffer, W, minus_idx(i), r, xargs...)
+        _recenter!(bt, slp, buffer, W, plus_idx(i), r, xargs...)
+    end
+end
+
+# sample and relax all candidate planes at F and combine them along the shared lines; false if there are no planes
+function _relax_planes!(slp::SharedLinePlanes, buffer::SharedLinePlanesBuffer, W::FUN, F, xargs::Vararg{Any,XN}; planes=nothing) where {FUN,XN}
+    empty!(buffer.active)
     candidate_planes!(buffer.planes, slp.planes, F)
     empty!(buffer.planeids); append!(buffer.planeids, eachindex(buffer.planes))
     if planes !== nothing
@@ -348,7 +393,7 @@ function BinaryLaminationTree(slp::SharedLinePlanes, buffer::SharedLinePlanesBuf
         empty!(buffer.planes); append!(buffer.planes, selected)
         empty!(buffer.planeids); append!(buffer.planeids, keep)
     end
-    isempty(buffer.planes) && return bt
+    isempty(buffer.planes) && return false
     _ensure_planes!(buffer, length(buffer.planes))
     admissible = _admissible(slp)
     for p in eachindex(buffer.planes)
@@ -356,30 +401,54 @@ function BinaryLaminationTree(slp::SharedLinePlanes, buffer::SharedLinePlanesBuf
         _relax_plane!(buffer.U[p], buffer.W0[p], buffer, slp, admissible, W, F, A, B, xargs...)
     end
     _shared_lines!(buffer)
+    return true
+end
 
+# laminate of the relaxed value at F on shared line k (outer split along the line, inner laminates in the planes)
+function _line_tree(slp::SharedLinePlanes, buffer::SharedLinePlanesBuffer, F::Tensor{2,dim,T,N}, k) where {dim,T,N}
+    level = slp.maxlevel
+    bt = _make_tree(Tensor{2,dim,T,N}, level)
+    _setnode!(bt, 1, BinaryLaminationTreeNode(F, zero(T), one(T), level + 1))
     m = length(buffer.s); c = (m + 1) ÷ 2
-    WF = W(F, xargs...)
-    kbest = argmin(k -> buffer.linehull[k][c], 1:buffer.nlines[])
-    buffer.linehull[kbest][c] ≥ WF - slp.tol * (1 + abs(WF)) && return bt
-
-    copyto!(buffer.row, buffer.linevals[kbest])
+    copyto!(buffer.row, buffer.linevals[k])
     _lowerhull!(buffer.row, buffer.s, buffer.idx)
     ia = findlast(v -> v ≤ c, buffer.idx); ib = findfirst(v -> v ≥ c, buffer.idx)
     a, b = buffer.idx[ia], buffer.idx[ib]
     if a == b
         # no further lamination along the shared line: the value is a plane value at F
-        p, i, j, axis = _line_to_plane(buffer, kbest, c)
+        p, i, j, axis = _line_to_plane(buffer, k, c)
         _extract_plane!(bt, buffer, slp, F, p, i, j, 1, level + 1, 0)
     else
-        D = buffer.linedirs[kbest]
+        D = buffer.linedirs[k]
         ξ = (buffer.s[c] - buffer.s[a]) / (buffer.s[b] - buffer.s[a])
         for (child, i, w) in ((minus_idx(1), a, one(ξ) - ξ), (plus_idx(1), b, ξ))
-            p, ip, jp, axis = _line_to_plane(buffer, kbest, i)
+            p, ip, jp, axis = _line_to_plane(buffer, k, i)
             _setnode!(bt, child, BinaryLaminationTreeNode(F + buffer.s[i] * D, buffer.W0[p][ip, jp], w, level))
             _extract_plane!(bt, buffer, slp, F, p, ip, jp, child, level, axis)
         end
     end
+    return bt
+end
+
+function BinaryLaminationTree(slp::SharedLinePlanes, buffer::SharedLinePlanesBuffer, W::FUN, F::Tensor{2,dim,T,N}, xargs::Vararg{Any,XN};
+                              planes::Union{Nothing,AbstractVector{Int}}=nothing, recursion::Int=slp.recursion) where {dim,T,N,FUN,XN}
+    level = slp.maxlevel
+    bt = _make_tree(Tensor{2,dim,T,N}, level)
+    _setnode!(bt, 1, BinaryLaminationTreeNode(F, zero(T), one(T), level + 1))
+    _relax_planes!(slp, buffer, W, F, xargs...; planes) || return bt
+    c = (length(buffer.s) + 1) ÷ 2
+    WF = W(F, xargs...)
+    kbest = argmin(k -> buffer.linehull[k][c], 1:buffer.nlines[])
+    buffer.linehull[kbest][c] ≥ WF - slp.tol * (1 + abs(WF)) && return bt
+    bt = _line_tree(slp, buffer, F, kbest)
     unique!(buffer.active)
+    if recursion > 0
+        # the searches at the nodes overwrite the buffer; `active` keeps the planes through F
+        active = copy(buffer.active)
+        _recenter!(bt, slp, buffer, W, minus_idx(1), recursion, xargs...)
+        _recenter!(bt, slp, buffer, W, plus_idx(1), recursion, xargs...)
+        empty!(buffer.active); append!(buffer.active, active)
+    end
     return bt
 end
 
@@ -393,6 +462,27 @@ point), which reduces the cost to a few planes per call.
 """
 function convexify(slp::SharedLinePlanes, buffer::SharedLinePlanesBuffer, W::FUN, F::Tensor{2}, xargs::Vararg{Any,XN}; planes=nothing) where {FUN,XN}
     return BinaryLaminationTree(slp, buffer, W, F, xargs...; planes)
+end
+
+@doc raw"""
+    laminates(slp::SharedLinePlanes, buffer::SharedLinePlanesBuffer, W::FUN, F, xargs...; n=4, planes=nothing) -> Vector{BinaryLaminationTree}
+
+The laminates of the (at most) `n` shared lines with the lowest relaxed value at `F` below ``W(\boldsymbol{F})``, lowest first; the first
+one is the laminate of [`convexify`](@ref) (without `recursion`). Different lines give different outer directions and, in general,
+different laminate families, e.g. as starting points of several continued laminates.
+"""
+function laminates(slp::SharedLinePlanes, buffer::SharedLinePlanesBuffer, W::FUN, F::Tensor{2,dim,T,N}, xargs::Vararg{Any,XN};
+                   n=4, planes=nothing) where {dim,T,N,FUN,XN}
+    out = BinaryLaminationTree{dim,T,N}[]
+    _relax_planes!(slp, buffer, W, F, xargs...; planes) || return out
+    c = (length(buffer.s) + 1) ÷ 2
+    WF = W(F, xargs...)
+    for k in sortperm(1:buffer.nlines[]; by = k -> buffer.linehull[k][c])
+        (length(out) ≥ n || buffer.linehull[k][c] ≥ WF - slp.tol * (1 + abs(WF))) && break
+        push!(out, _line_tree(slp, buffer, F, k))
+    end
+    unique!(buffer.active)
+    return out
 end
 
 BinaryLaminationTree(slp::SharedLinePlanes{dimp}) where dimp = BinaryLaminationTree(one(Tensor{2,dimp}), 0.0, 0.0, slp.maxlevel)

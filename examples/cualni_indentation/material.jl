@@ -11,7 +11,7 @@ function rotate4(C::SymmetricTensor{4,3}, R::Tensor{2,3})
 end
 
 # variant frames: cube axis e_k carries ζ, the pair (i, j) transforms with twin shear sign s
-const CuAlNi_frames = ((1,2,3,+1), (1,2,3,-1), (2,1,3,+1), (2,1,3,-1), (3,1,2,+1), (3,1,2,-1))
+const CuAlNi_frames = ((1,2,3,+1), (1,2,3,-1), (2,3,1,+1), (2,3,1,-1), (3,1,2,+1), (3,1,2,-1))
 
 function variant_stretch_and_frame(i, j, k, s)
     eᵢ, eⱼ, eₖ = basevec(Vec{3}, i), basevec(Vec{3}, j), basevec(Vec{3}, k)
@@ -43,13 +43,15 @@ const CuAlNi_ℂ = ntuple(m -> rotate4(ℂ_ortho, CuAlNi_UR[m][2]), 6)
 Base.@kwdef struct CuAlNiParameters
     Δw::Float64 = 0.0      # chemical energy of martensite relative to austenite (GPa); 0 = transformation temperature
     Cvol::Float64 = 1.0    # volumetric penalty constant (GPa)
+    Cscale::Float64 = 1.0  # factor on the well moduli; AFO's eq. (40) uses (C - I) = 2E, i.e. 4x the listed moduli,
+                           # Cscale = 1/4 gives W = ½ E:ℂ:E with the listed (physical) moduli
 end
 
 _well(ℂ, C) = (G = C - one(C); (G ⊡ ℂ ⊡ G)/2)
 W_vol(J, Cvol) = J < 1 ? Cvol*(J^2 + J^-2 - 2)^2 : zero(J)
 
 well_energy(F, m::Int, p::CuAlNiParameters) =
-    m == 0 ? _well(ℂ_austenite, tdot(F)) : _well(CuAlNi_ℂ[m], tdot(F ⋅ CuAlNi_Uinv[m])) + p.Δw
+    m == 0 ? p.Cscale*_well(ℂ_austenite, tdot(F)) : p.Cscale*_well(CuAlNi_ℂ[m], tdot(F ⋅ CuAlNi_Uinv[m])) + p.Δw
 
 function W_CuAlNi(F::Tensor{2,3}, p::CuAlNiParameters)
     w = well_energy(F, 0, p)

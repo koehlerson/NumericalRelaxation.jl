@@ -2045,7 +2045,6 @@ end
 
 function hrockernel(root::BinaryLaminationTree, convexification::HROC, buffer::HROCBuffer, W::FUN, F::Tensor{2,dim,T,N}, xargs::Vararg{Any,XN}) where {dim,T,N,FUN,XN}
     W_ref = W(F,xargs...)
-    𝔸_ref, _, W_glob_ref = eval(root,W,xargs...)
     laminate = nothing
     for 𝐀 in convexification.dirs
         fill!(buffer) # fill buffers with zeros
@@ -2086,13 +2085,9 @@ function hrockernel(root::BinaryLaminationTree, convexification::HROC, buffer::H
                 F⁺ = F + l₂*𝐀
                 W⁻ = W(F⁻,xargs...)
                 W⁺ = W(F⁺,xargs...)
-                lc = Laminate(F⁻,F⁺,W⁻,W⁺,𝐀,0)
-                𝔸, _, W_glob_trial = eval(root,F,lc,W,xargs...)
                 if (Wᶜ <= W_ref)
                     W_ref = Wᶜ
-                    𝔸_ref = 𝔸
-                    W_glob_ref = W_glob_trial
-                    laminate = lc
+                    laminate = Laminate(F⁻,F⁺,W⁻,W⁺,𝐀,0)
                 end
             end
         end
