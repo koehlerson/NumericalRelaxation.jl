@@ -6,7 +6,9 @@ using PGFPlotsX
 
 outdir = get(ENV, "CUALNI_OUT", joinpath(@__DIR__, "output"))
 nel = parse(Int, get(ENV, "CUALNI_NEL", "10"))
-theme = @pgf {"axis background/.style"="{fill={white!89.803921568!black}}", "x grid style"="{white}", "y grid style"="{white}", "xmajorgrids", "ymajorgrids"}
+# the paper axis style (figure_style.md): grey background, white grid, \footnotesize legend, \small titles
+theme = @pgf {"axis background/.style"="{fill={white!89.803921568!black}}", "x grid style"="{white}", "y grid style"="{white}", "xmajorgrids", "ymajorgrids",
+              "legend style"="{font=\\footnotesize}", "legend cell align"="{left}", "title style"="{font=\\small}"}
 R = 15.0
 
 # --- AFO Fig. 9, digitized: (depth/R, value) ------------------------------------------------------
@@ -32,24 +34,26 @@ end
 ours_ref(h, key) = (i = findfirst(d -> isapprox(d, 0.375), h["depth"]); h[key][i])
 
 # --- Fig. 9: curves normalized by the unrelaxed value at d = 0.375 mm ------------------------------
-axes9 = map((("energy", raw"$E / E_{\mathrm{unrelaxed}}(0.375\,\mathrm{mm})$", "Total energy"),
-             ("force", raw"$F / F_{\mathrm{unrelaxed}}(0.375\,\mathrm{mm})$", "Indentation force"))) do (key, ylabel, title)
+# colour code of the paper: this work unrelaxed grey dashed, flat-2 red (loading solid, unloading densely dashed);
+# AFO (literature) orange!80!black: unrelaxed dashed, laminate dash-dotted, unloading densely dotted
+axes9 = map((("energy", raw"$E / E_{\mathrm{unrelaxed}}(0.375\,\mathrm{mm})$", "(a)"),
+             ("force", raw"$F / F_{\mathrm{unrelaxed}}(0.375\,\mathrm{mm})$", "(b)"))) do (key, ylabel, title)
     afo = getproperty(AFO, Symbol(key))
     ref_afo = interp(afo.unrelaxed, δref)
     ref_our = ours_ref(hist["unrelaxed"], key)
     ax = @pgf Axis({theme..., xlabel = raw"depth of indentation / $R$", ylabel = ylabel, title = title, xmin = 0, xmax = 0.028, ymin = 0,
-                    legend_pos = "north west", legend_cell_align = "left", "legend style" = "{font=\\footnotesize}",
+                    legend_pos = "north west",
                     "scaled x ticks" = "false", "xticklabel style" = "{/pgf/number format/fixed, /pgf/number format/precision=3}"})
-    for (lbl, T, style) in (("AFO unrelaxed", afo.unrelaxed, "black, densely dotted, thick"),
-                            ("AFO laminate", afo.laminate, "black, thick"),
-                            ("AFO unloading", afo.unloading, "black, dashed, thick"))
+    for (lbl, T, style) in (("AFO unrelaxed", afo.unrelaxed, "orange!80!black, dashed, thick"),
+                            ("AFO laminate", afo.laminate, "orange!80!black, dash dot, thick"),
+                            ("AFO unloading", afo.unloading, "orange!80!black, densely dotted, thick"))
         push!(ax, Plot(PGFPlotsX.Options(style => nothing), Table(T[:, 1], T[:, 2] ./ ref_afo)), LegendEntry(lbl))
     end
     hu, hr = hist["unrelaxed"], hist["relaxed"]
     bu, br = branches(hu), branches(hr)
-    for (lbl, h, rng, style) in (("unrelaxed", hu, bu.load, "blue!70!black, densely dotted, thick, mark=*, mark size=1.1pt, mark options={solid}"),
-                                 ("shared-line laminate", hr, br.load, "red!80!black, thick, mark=*, mark size=1.1pt"),
-                                 ("shared-line unloading", hr, br.unload, "red!80!black, dashed, thick, mark=o, mark size=1.3pt, mark options={solid}"))
+    for (lbl, h, rng, style) in (("unrelaxed (this work)", hu, bu.load, "gray, dashed, thick, mark=*, mark size=1.1pt, mark options={solid}"),
+                                 ("flat-2 laminate", hr, br.load, "red!80!black, very thick, mark=*, mark size=1.1pt"),
+                                 ("flat-2 unloading", hr, br.unload, "red!80!black, very thick, densely dashed, mark=o, mark size=1.3pt, mark options={solid, fill=white}"))
         x, y = h["depth"][rng] ./ R, h[key][rng] ./ ref_our
         first(rng) == 1 && (x = [0; x]; y = [0; y])
         push!(ax, Plot(PGFPlotsX.Options(style => nothing), Table(x, y)), LegendEntry(lbl))
@@ -130,20 +134,26 @@ function section(step)
     return patches, pts
 end
 
-const afo_colormap = PGFPlotsX.Options("colormap={afo}{color(0cm)=(white!80!black) color(1cm)=(cyan) color(2cm)=(green!80!black) color(3cm)=(yellow) color(4cm)=(red) color(5cm)=(red)}" => nothing)
-function section_axis(title, patches, vals, pts, groups; window=8.0)
+# Energy density in five equal bands as in AFO, coloured by turbo (ColorSchemes.turbo at the band centres; with
+# `colormap access=piecewise constant` n colours give n equal bands). The continuous turbo of the paper,
+# 17 samples of ColorSchemes.turbo, is `turbo_colormap` (for continuous fields).
+const turbo_colormap = PGFPlotsX.Options("colormap={turbo}{rgb255=(48,18,59) rgb255=(64,64,161) rgb255=(70,107,227) rgb255=(66,147,255) rgb255=(41,187,236) rgb255=(24,220,195) rgb255=(49,242,153) rgb255=(107,253,100) rgb255=(163,253,60) rgb255=(204,237,52) rgb255=(237,208,58) rgb255=(253,174,53) rgb255=(251,128,34) rgb255=(236,82,15) rgb255=(210,49,5) rgb255=(172,23,1) rgb255=(122,4,3)}" => nothing)
+const afo_colormap = PGFPlotsX.Options("colormap={turbofive}{rgb255=(69,90,205) rgb255=(25,214,204) rgb255=(163,253,60) rgb255=(254,165,49) rgb255=(196,37,3)}" => nothing)
+function section_axis(title, patches, vals, pts, groups; window=8.0, width="6.6cm", legend=true)
     vmax = maximum(vals)
     ax = @pgf Axis({theme..., title = title, xlabel = raw"$x$ (mm)", ylabel = raw"$z$ (mm)", x_dir = "reverse",
-                    xmin = 0, xmax = window, ymin = 20 - window, ymax = 20.05, axis_equal_image, width = "6.6cm",
+                    "xmajorgrids" => false, "ymajorgrids" => false,   # a field plot: no grid
+                    xmin = 0, xmax = window, ymin = 20 - window, ymax = 20.05, axis_equal_image, width = width,
                     afo_colormap..., "colormap access" = "piecewise constant", point_meta_min = 0, point_meta_max = vmax,
-                    colorbar, "colorbar style" = "{ytick={$(join(round.(Int, vmax .* (0:5) ./ 5), ","))}, yticklabel style={font=\\scriptsize}}",
-                    legend_pos = "south west", "legend style" = "{font=\\scriptsize}", legend_cell_align = "left"},
+                    colorbar, "colorbar style" = "{ytick={$(join(vmax .* (0:5) ./ 5, ","))}, yticklabels={$(join(round.(Int, vmax .* (0:5) ./ 5), ","))}, yticklabel style={font=\\footnotesize, /pgf/number format/1000 sep={}}, ylabel={\$W\$ (MPa)}, ylabel style={font=\\footnotesize}, width=0.25cm}",
+                    legend_pos = "south west", "legend style" = "{font=\\footnotesize, inner sep=1pt}"},
               Plot({patch, "forget plot", "patch type" = "rectangle", shader = "flat corner", "point meta" = raw"\thisrow{c}", draw = "black!60", line_width = "0.2pt"},
                    Table(; x = patches.x, y = patches.z, c = vals)))
     for (lbl, sel, mark) in groups
         idx = findall(sel, eachindex(pts.x))
         isempty(idx) && continue
-        push!(ax, Plot(PGFPlotsX.Options("only marks" => nothing, mark...), Table(pts.x[idx], pts.z[idx])), LegendEntry(lbl))
+        push!(ax, Plot(PGFPlotsX.Options("only marks" => nothing, mark...), Table(pts.x[idx], pts.z[idx])))
+        legend ? push!(ax, LegendEntry(lbl)) : (ax.contents[end].options["forget plot"] = nothing)
     end
     # indenter
     d = step_depth[]
@@ -152,10 +162,17 @@ function section_axis(title, patches, vals, pts, groups; window=8.0)
 end
 const step_depth = Ref(0.0)
 mk(m, size, opts) = ("mark" => m, "mark size" => size, "mark options" => opts)
-const well_marks = [mk("*", "0.5pt", "{black}"); [mk(m, "1.6pt", "{black, fill=$c}") for (m, c) in
-                    (("*", "red"), ("square*", "blue"), ("triangle*", "magenta"), ("diamond*", "orange"), ("pentagon*", "white"), ("*", "violet"))]]
-const rank_marks = [mk("*", "0.5pt", "{black}"), mk("o", "1.5pt", "{black, fill=white}"), mk("triangle*", "1.7pt", "{black, fill=white}"),
-                    mk("square*", "1.5pt", "{black, fill=black}"), mk("diamond*", "1.7pt", "{black, fill=black}")]
+# active well: the discrete phase palette of the paper (samples of turbo, = WELL_COLORS in shield_dogbone/figures.jl):
+# austenite grey #bfbfbf, variants 1–6 teal #19d6cc, yellow #ebd339, blue #4668df, dark red #940c01, orange-red #e24209,
+# green #78fe5a; black outlines and one shape per variant so that the marks stand out on the turbo bands
+const well_fill = ["{rgb,255:red,191;green,191;blue,191}", "{rgb,255:red,25;green,214;blue,204}", "{rgb,255:red,235;green,211;blue,57}", "{rgb,255:red,70;green,104;blue,223}", "{rgb,255:red,148;green,12;blue,1}", "{rgb,255:red,226;green,66;blue,9}", "{rgb,255:red,120;green,254;blue,90}"]
+const well_marks = [mk("*", "0.8pt", "{draw=black, line width=0.2pt, fill=white!75!black}");
+                    [mk(m, "2.2pt", "{draw=black, line width=0.6pt, fill=$(well_fill[w+1])}") for (w, m) in
+                     enumerate(("*", "square*", "triangle*", "diamond*", "pentagon*", "*"))]]
+# laminate rank: a grey scale from white (rank 1) to black (rank 3) with one shape per rank; rank 0 = small dot
+const rank_marks = [mk("*", "0.7pt", "{black}"), mk("*", "1.9pt", "{draw=black, line width=0.4pt, fill=white}"),
+                    mk("triangle*", "2.4pt", "{draw=black, line width=0.4pt, fill=black!45}"),
+                    mk("square*", "2pt", "{draw=black, line width=0.4pt, fill=black}"), mk("diamond*", "2.4pt", "{draw=white, line width=0.4pt, fill=black}")]
 
 axes78 = Any[]
 samples = Dict{Float64,Any}()
@@ -166,9 +183,9 @@ for d in (0.15, 0.375)
     step_depth[] = d
     pu, qu = section(stepu); pr, qr_ = section(stepr)
     wells = sort(unique(qu.well))
-    push!(axes78, section_axis("unrelaxed, $(d) mm, \$W\$ (MPa)", pu, pu.cun, qu,
+    push!(axes78, section_axis("($(d == 0.15 ? 'a' : 'b')) unrelaxed, $(d)\\,mm", pu, pu.cun, qu,
                                [(w == 0 ? "austenite" : "variant $w", k -> qu.well[k] == w, well_marks[w+1]) for w in wells]))
-    push!(axes78, section_axis("laminate, $(d) mm, \$W\$ (MPa)", pr, pr.c, qr_,
+    push!(axes78, section_axis("($(d == 0.15 ? 'c' : 'd')) flat-2, $(d)\\,mm", pr, pr.c, qr_,
                                [("rank $r", k -> qr_.rank[k] == r, rank_marks[min(r, 4)+1]) for r in sort(unique(qr_.rank))]))
     @printf("d = %.3f mm: max W on the section: unrelaxed %.1f MPa, relaxed %.1f MPa (AFO Figs. 7/8: %s)\n", d,
             maximum(pu.cun), maximum(pr.c), d == 0.15 ? "144.7 / 79.7" : "224.6 / 147.7")

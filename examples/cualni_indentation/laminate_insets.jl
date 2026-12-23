@@ -3,7 +3,17 @@
 # period (ε at the root, shrinking by `ratio` per level), every RVE cell takes the deformation gradient and well of the
 # leaf its barycentre falls into, and the piecewise constant field F is L2-projected onto a continuous displacement,
 # ∫ ∇δu : ∇u dV = ∫ ∇δu : (F - I) dV, with one corner fixed. The RVE then shows the macroscopic deformation of the
-# Gauss point together with the layering. Writes one VTU per RVE and afo_fig8_insets.pdf/.tex.
+# Gauss point together with the layering. Writes one VTU per RVE, the trees of the sampling points
+# (laminate_insets/afo_inset_trees.jld2) and afo_fig8_insets.pdf/.tex.
+# The cubes are drawn as in the dog-bone figures (GLMakie, `rve_png` in examples/shield_dogbone/figures.jl: deformed,
+# displacement ×4, L2-projection mesh on 24³ cells). The period is longer than the paper default (root 0.5, ratio 0.4):
+# root 0.8, ratio 0.5, so that the twins of the two-level laminates span at least two cells. This environment has no
+# GLMakie, so the PNGs are rendered in the viz environment from the tree file and composed here:
+#   1. julia --project=examples/cualni_indentation examples/cualni_indentation/laminate_insets.jl   (writes the trees)
+#   2. in julia --project=examples/shield_dogbone/viz:  include("examples/shield_dogbone/figures.jl");
+#      render_rve_trees("examples/cualni_indentation/<output>/laminate_insets/afo_inset_trees.jld2")
+#   3. rerun step 1, which now finds the PNGs and writes the figure.
+# The trees are in the frame of the indentation model (x, y, z = cube axes of the crystal), which is also the RVE frame.
 include(joinpath(@__DIR__, "compare_afo.jl"))
 
 # --- laminate layout on the RVE -------------------------------------------------------------------
@@ -62,34 +72,8 @@ function write_rve(path, rve)
     end
 end
 
-# --- drawing: the outer faces of the deformed RVE, coloured by well -------------------------------
-const well_rgb = ["white!75!black", "cyan", "magenta", "orange", "blue!60", "yellow", "green!70!black"]
-const well_colormap = PGFPlotsX.Options("colormap={wells}{" * join(["color($(k)cm)=($(c))" for (k, c) in enumerate([well_rgb; well_rgb[end]])], " ") * "}" => nothing)
-
-function rve_axis(rve)
-    nodal_u = Dict{Int,Vec{3,Float64}}()
-    for cell in CellIterator(rve.dh)
-        ue = rve.u[celldofs(cell)]
-        for (a, n) in enumerate(getnodes(cell))
-            nodal_u[n] = Vec{3}((ue[3a-2], ue[3a-1], ue[3a]))
-        end
-    end
-    x = Float64[]; y = Float64[]; z = Float64[]; c = Float64[]
-    # outer faces visible from the view below: y = 0 (left face, the cross-section plane as in AFO), x = 1 and z = 1
-    for name in ("front", "right", "top")
-        for fi in getfacetset(rve.grid, name)
-            cid, lf = fi.idx
-            for n in Ferrite.facets(getcells(rve.grid, cid))[lf]
-                p = get_node_coordinate(rve.grid, n) + nodal_u[n]
-                push!(x, p[1]); push!(y, p[2]); push!(z, p[3]); push!(c, rve.wells[cid])
-            end
-        end
-    end
-    @pgf Axis({hide_axis, view = "{35}{25}", axis_equal_image, width = "4.5cm", height = "4.5cm", well_colormap...,
-               "colormap access" = "piecewise constant", point_meta_min = -0.5, point_meta_max = 6.5, clip = false},
-              Plot3({patch, "patch type" = "rectangle", shader = "flat corner", "point meta" = raw"\thisrow{c}", "z buffer" = "sort"},
-                    Table(; x, y, z, c)))
-end
+# phase colours of the paper (the discrete well palette, also WELL_COLORS in shield_dogbone/figures.jl)
+const well_rgb = well_fill
 
 # --- sampling points: the section Gauss points closest to the three insets of AFO Fig. 8, read off the figure as
 # (distance from the indenter axis, depth below the top surface) in mm; listed left to right as drawn
@@ -104,33 +88,71 @@ function pick_samples(pts, d)
 end
 
 insetdir = joinpath(outdir, "laminate_insets"); mkpath(insetdir)
-const inset_N = parse(Int, get(ENV, "CUALNI_RVE_N", "40"))
-panels = Any[]
+# RVE layout of the cubes (passed to rve_png through the tree file): N cells per edge, root period ε, ratio per level
+const inset_N, inset_ε, inset_ratio = 24, 0.8, 0.5
+# phase fractions of a laminate, e.g. "A 0.86, V3 0.10, V6 0.04"
+function phase_label(nodes)
+    fr = zeros(7)
+    walk(i, w) = (nd = nodes[i]; nd.leaf ? (fr[nd.well + 1] += w) : (walk(2i, w*nodes[2i].ξ); walk(2i + 1, w*nodes[2i + 1].ξ)))
+    walk(1, 1.0)
+    return join([(w == 0 ? "A" : "V$w") * @sprintf(" %.2f", fr[w + 1]) for w in 0:6 if fr[w + 1] > 5e-3], ", ")
+end
+trees = Dict{String,Any}(); rows = Any[]; label = 0
 for d in (0.15, 0.375)
     local stepr, pts = samples[d]
-    i = findfirst(x -> isapprox(x, d), hist["relaxed"]["depth"])
     step_depth[] = d
     pr, _ = section(stepr)
-    ax = section_axis("laminate, $(d) mm, \$W\$ (MPa)", pr, pr.c, pts,
-                      [("rank $r", k -> pts.rank[k] == r, rank_marks[min(r, 4)+1]) for r in sort(unique(pts.rank))])
-    ax.options["clip mode"] = "individual"
-    delete!(ax.options, "title"); ax.options["xlabel"] = "\$x\$ (mm); laminate at $(d) mm, \$W\$ in MPa"
-    for (slot, k) in enumerate(pick_samples(pts, d))
-        q = pts.q[k]
-        local rve = laminate_rve(laminate_nodes(stepr, q); N=inset_N)
-        base = joinpath(insetdir, @sprintf("rve_d%04d_q%05d", round(Int, 1000d), q))
-        write_rve(base, rve)
-        PGFPlotsX.save(base * ".pdf", rve_axis(rve), include_preamble=true)
+    picks = map(pick_samples(pts, d)) do k
+        global label += 1
+        q = pts.q[k]; nodes = laminate_nodes(stepr, q)
+        name = @sprintf("rve_d%04d_q%05d", round(Int, 1000d), q)
+        trees[name] = nodes
+        write_rve(joinpath(insetdir, name), laminate_rve(nodes; N=inset_N, ε=inset_ε, ratio=inset_ratio))
         phases, normals = describe_laminate(stepr, q)
-        @printf("d = %.3f mm, Gauss point %d at x = %.2f, z = %.2f mm: %s; normals %s\n", d, q, pts.x[k], pts.z[k], phases, normals)
-        xs = (0.12, 0.5, 0.88)[slot]
-        push!(ax, "\\node[anchor=south, inner sep=0pt] (ins$slot) at (rel axis cs:$xs,1.06) {\\includegraphics[width=1.6cm]{$(base).pdf}};")
-        push!(ax, "\\draw[-latex, thick] (ins$slot.south) -- (axis cs:$(pts.x[k]),$(pts.z[k]));")
+        @printf("(%d) d = %.3f mm, Gauss point %d at x = %.2f, z = %.2f mm: %s; normals %s\n", label, d, q, pts.x[k], pts.z[k], phases, normals)
+        (; label, k, name, phases = phase_label(nodes))
     end
-    push!(panels, ax)
+    push!(rows, (; d, pr, pts, picks))
 end
-legend = "\\node[anchor=north] at (current bounding box.south) {" *
-         join(["\\tikz\\fill[$(c), draw=black] (0,0) rectangle (0.25,0.25); $(m == 0 ? "austenite" : "variant $m")\\quad" for (m, c) in zip(0:6, well_rgb)]) * "};"
-fig = TikzPicture(@pgf(GroupPlot({group_style = {group_size = "2 by 1", "horizontal sep" = "4.2cm"}}, panels...)), legend)
-PGFPlotsX.save(joinpath(outdir, "afo_fig8_insets.pdf"), TikzDocument(fig; use_default_preamble=true), include_preamble=true)
-PGFPlotsX.save(joinpath(outdir, "afo_fig8_insets.tex"), fig, include_preamble=false)
+jldsave(joinpath(insetdir, "afo_inset_trees.jld2"); trees, layout = (; N = inset_N, ε = inset_ε, ratio = inset_ratio))
+
+# One row per depth: the relaxed section (energy density in five turbo bands, laminate rank; horizontal colour bar
+# below) and the three cubes to its right, numbered as their Gauss points in the section. Common legend below.
+pngs = [joinpath(insetdir, pk.name * ".png") for r in rows for pk in r.picks]
+if all(isfile, pngs)
+    sec_w, cube_w, gap, row_h = 4.5, 3.15, 0.1, 7.4     # cm: section (axis box), cube image, gap between cubes, row pitch
+    x0 = sec_w + 0.4                                    # left edge of the first cube
+    fig = TikzPicture()
+    for (j, r) in enumerate(rows)
+        y = -(j - 1)*row_h
+        ax = section_axis("\$d = $(r.d)\$\\,mm", r.pr, r.pr.c, r.pts, [("rank $k", i -> r.pts.rank[i] == k, rank_marks[min(k, 4)+1]) for k in sort(unique(r.pts.rank))];
+                          legend=false)
+        delete!(ax.options, "width"); delete!(ax.options, "colorbar style")
+        ax.options["scale only axis"] = nothing; ax.options["width"] = "$(sec_w)cm"
+        ax.options["clip mode"] = "individual"; ax.options["at"] = "{(0,$(y)cm)}"
+        ax.options["colorbar horizontal"] = nothing
+        ax.options["colorbar style"] = "{xtick={$(join(maximum(r.pr.c) .* (0:5) ./ 5, ","))}, xticklabels={$(join(round.(Int, maximum(r.pr.c) .* (0:5) ./ 5), ","))}, xticklabel style={font=\\footnotesize, /pgf/number format/1000 sep={}}, " *
+                                       "xlabel={\$W\$ (MPa)}, xlabel style={font=\\footnotesize}, height=0.22cm, xmajorgrids=false, ymajorgrids=false}"
+        for pk in r.picks
+            push!(ax, "\\node[circle, draw=black, fill=white, inner sep=0.6pt, font=\\scriptsize\\bfseries] at (axis cs:$(r.pts.x[pk.k]),$(r.pts.z[pk.k])) {$(pk.label)};")
+        end
+        push!(fig, ax)
+        for (s, pk) in enumerate(r.picks)
+            x = x0 + (s - 1)*(cube_w + gap) + cube_w/2
+            push!(fig, "\\node[inner sep=0pt] (cube$(pk.label)) at ($(x)cm,$(y + 0.55sec_w)cm) " *
+                       "{\\includegraphics[width=$(cube_w)cm]{figures/curves/afo_rve/$(pk.name).png}};")
+            push!(fig, "\\node[anchor=north, font=\\scriptsize, align=center, text width=$(cube_w)cm, inner sep=1pt] at ($(x)cm,$(y + 0.55sec_w)cm - 1.95cm) " *
+                       "{\\textbf{$(pk.label)}\\enspace $(join(replace.(split(pk.phases, ", "), " " => "~"), ", "))};")
+        end
+    end
+    legend_mark(m) = "\\tikz\\draw plot[only marks, mark=$(m[1][2]), mark size=$(m[2][2]), mark options=$(m[3][2])] coordinates {(0,0)};"
+    legend = "\\node[anchor=north, font=\\footnotesize, align=center] at ($(0.5*(x0 + 3cube_w + 2gap) - 0.6)cm,$(-(length(rows) - 1)*row_h - 2.6)cm) {" *
+             "laminate rank:\\enspace " * join(["$(legend_mark(m))~$k\\quad" for (k, m) in zip(0:3, rank_marks)]) * "\\\\[3pt]" *
+             join(["\\tikz\\fill[fill=$(c), draw=black] (0,0) rectangle (0.25,0.25);~$(m == 0 ? "austenite (A)" : "V$m")\\quad" for (m, c) in zip(0:6, well_rgb)]) *
+             "(V\$m\$: variant \$m\$)};"
+    push!(fig, legend)
+    PGFPlotsX.save(joinpath(outdir, "afo_fig8_insets.tex"), fig, include_preamble=false)
+    println("afo_fig8_insets.tex written; it includes the cubes as figures/curves/afo_rve/<name>.png (copy $(insetdir)/*.png there)")
+else
+    @warn "cubes missing: render them in the viz environment with render_rve_trees(\"$(joinpath(insetdir, "afo_inset_trees.jld2"))\") (examples/shield_dogbone/figures.jl) and rerun"
+end

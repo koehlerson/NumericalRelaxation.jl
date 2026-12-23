@@ -45,10 +45,12 @@ end
 # crop the white margin (ImageMagick), keeping a thin border
 trim(path) = (Sys.which("magick") === nothing || run(`magick $path -trim +repage -bordercolor white -border 20 $path`); path)
 
-function render_colorbar(path; label="martensite fraction", size=(150, 440))
+# `printwidth`: printed width in pt; the text then appears at `fontsize` pt in the paper
+function render_colorbar(path; label="martensite fraction", size=(150, 440), printwidth=35.0, fontsize=9.0)
+    f = fontsize*size[1]/printwidth
     fig = Mke.Figure(; size, figure_padding=(4, 4, 14, 14))
-    Mke.Colorbar(fig[1, 1], colormap=PAPER_CMAP, colorrange=(0.0, 1.0), label=label, labelsize=22,
-                 ticklabelsize=18, width=18)
+    Mke.Colorbar(fig[1, 1], colormap=PAPER_CMAP, colorrange=(0.0, 1.0), label=label, labelsize=f,
+                 ticklabelsize=f, width=0.5f, ticks=[0.0, 0.5, 1.0])
     Mke.save(path, fig; px_per_unit=3)
     return path
 end
@@ -71,14 +73,42 @@ function stress_strain_figure(k, h, idx, path; ymax=300)
     exp = read_shield()
     ax = @pgf Axis({paper_axis..., xlabel = "gauge strain (\\%)", ylabel = "nominal stress (MPa)", xmin = 0, ymin = 0, ymax = ymax})
     for (j, c) in enumerate(c for c in sort(collect(keys(exp))) if startswith(c, k))
-        push!(ax, @pgf PlotInc({no_marks, very_thick, color = "black", forget_plot = j > 1}, Coordinates(100 .* exp[c][1], exp[c][2])))
+        push!(ax, @pgf Plot({no_marks, very_thick, densely_dotted, color = "black", forget_plot = j > 1}, Coordinates(100 .* exp[c][1], exp[c][2])))
         j == 1 && push!(ax, LegendEntry("Shield (1995), " * replace(k, "b" => "-b")))
     end
-    push!(ax, @pgf(PlotInc({no_marks, thick, color = "red!80!black"}, Coordinates(100 .* h["strain"], h["stress"]))), LegendEntry("3D dog bone, relaxed"))
+    push!(ax, @pgf(Plot({no_marks, very_thick, color = "red!80!black"}, Coordinates(100 .* h["strain"], h["stress"]))), LegendEntry("flat-2, 3D dog bone"))
     for (j, i) in enumerate(idx)
         push!(ax, @pgf Plot({only_marks, mark = "*", mark_size = "2pt", color = "red!80!black", forget_plot},
                             Coordinates([100h["strain"][i]], [h["stress"][i]])))
         push!(ax, @pgf ["\\node[anchor=south west, font=\\footnotesize] at (axis cs:$(100h["strain"][i]),$(h["stress"][i])) {($('a' + j - 1))};"])
+    end
+    pgfsave(path * ".pdf", ax); pgfsave(path * ".tex", ax; include_preamble=false)
+    return ax
+end
+
+# Homogeneous uniaxial material point (lateral faces traction free, `uniaxial_curve`) of the three tests with the
+# six-variant model, Δw calibrated on the T-1b plateau of the material point (output/material_points_6var.jld2:
+# `points[k] = (ε, σ in MPa)`), against Shield's curves. Paper colour code: flat-2 red, experiment black densely
+# dotted; the tests are labelled at the curves.
+function material_point_figure(; file=joinpath(outdir, "material_points_6var.jld2"), path=joinpath(figdir, "material_point_6var"),
+                               labels=Dict("T1b" => ((2.55, 100, "south"), (2.55, 100, "south")),
+                                           "T2b" => ((2.55, 142, "south"), (1.4, 222, "west")),
+                                           "T3b" => ((1.2, 272, "north"), (1.0, 540, "south east"))))
+    points = load(file, "points"); exp = read_shield()
+    ax = @pgf Axis({paper_axis..., legend_style = "{font=\\footnotesize, at={(0.97,0.97)}, anchor=north east}",
+                    xlabel = "strain (\\%)", ylabel = "nominal stress (MPa)", xmin = 0, xmax = 3, ymin = 0, ymax = 650})
+    for (j, k) in enumerate(("T1b", "T2b", "T3b"))
+        ε, σ = points[k]
+        push!(ax, @pgf Plot({no_marks, very_thick, color = "red!80!black", forget_plot = j > 1}, Coordinates(100 .* ε, σ)))
+        j == 1 && push!(ax, LegendEntry("flat-2, material point"))
+    end
+    for (j, c) in enumerate(sort(collect(keys(exp))))
+        push!(ax, @pgf Plot({no_marks, very_thick, densely_dotted, color = "black", forget_plot = j > 1}, Coordinates(100 .* exp[c][1], exp[c][2])))
+        j == 1 && push!(ax, LegendEntry("Shield (1995)"))
+    end
+    for (k, (pm, pe)) in labels, ((x, y, anchor), clr) in zip((pm, pe), ("red!80!black", "black"))
+        k == "T1b" && clr != "black" && continue          # model and experiment coincide: one label
+        push!(ax, @pgf ["\\node[anchor=$anchor, font=\\footnotesize, text=$clr, inner sep=2pt] at (axis cs:$x,$y) {$(replace(k, "b" => "-b"))};"])
     end
     pgfsave(path * ".pdf", ax); pgfsave(path * ".tex", ax; include_preamble=false)
     return ax
@@ -92,7 +122,8 @@ function history_from_steps(dir, name)
 end
 
 # `peakload`: the loading branch up to the maximum force only (curve and stations)
-function dogbone_figures(k, Δw; dir=joinpath(outdir, "3d_fixed"), name="$(k)_fixed", deform=10.0, peakload=false, kw...)
+# `fields=false`: the stress–strain figure only (no specimen renders)
+function dogbone_figures(k, Δw; dir=joinpath(outdir, "3d_fixed"), name="$(k)_fixed", deform=10.0, peakload=false, fields=true, kw...)
     mkpath(figdir)
     hist = joinpath(dir, name * "_history.jld2")
     h = isfile(hist) ? load(hist) : history_from_steps(dir, name)
@@ -102,6 +133,7 @@ function dogbone_figures(k, Δw; dir=joinpath(outdir, "3d_fixed"), name="$(k)_fi
     end
     idx = stations(h; kw...)
     stress_strain_figure(k, h, idx, joinpath(figdir, "$(k)_3d_stress_strain"))
+    fields || return idx
     m = specimen(k, Δw)
     for (j, i) in enumerate(idx)
         ds = martensite_dataset(m, loadstep(dir, name, i); deform)
@@ -179,27 +211,29 @@ function force_displacement_figure(; cdir=joinpath(outdir, "3d_compare"), path=j
     hb = Dict(l => load(joinpath(cdir, "T2b_b2_m$(l)_history.jld2")) for l in (2, 3))
     hu = Dict(l => load(joinpath(cdir, "T2b_unrelaxed_m$(l)_history.jld2")) for (l, _, _) in COMPARE_MESHES)
     hl = readdlm(joinpath(cdir, "T2b_hroc_m1_log.csv"), ',')
-    ucolors = ("blue!35!white", "blue!65!white", "blue!90!black"); bcolors = Dict(2 => "red!55!white", 3 => "red!80!black")
+    # paper colour code: W grey dashed (light to dark from coarse to fine), flat-2 red (light to dark), HROC black
+    ucolors = ("gray!40", "gray!65", "gray!90"); bcolors = Dict(2 => "red!50!white", 3 => "red!80!black")
     gp = @pgf GroupPlot({group_style = {group_size = "2 by 1", horizontal_sep = "1.6cm"}})
     for (ymax, xmax, legend) in ((10000, 0.65, false), (1000, 0.5, true))
         ax = @pgf Axis({paper_axis..., width = "8cm", height = "7cm", xlabel = "grip displacement \$\\delta\$ (mm)", ylabel = "force \$F\$ (N)",
-                        xmin = 0, xmax = xmax, ymin = 0, ymax = ymax, legend_style = "{font=\\scriptsize, at={(1.04,1)}, anchor=north west}"})
+                        xmin = 0, xmax = xmax, ymin = 0, ymax = ymax, legend_style = "{font=\\footnotesize, at={(1.04,1)}, anchor=north west}",
+                        scaled_y_ticks = "false", yticklabel_style = "{/pgf/number format/1000 sep={\\,}}"})
         for l in (2, 3)
             h = hb[l]
-            push!(ax, @pgf Plot({thick, color = bcolors[l], mark = "*", mark_size = "0.8pt", forget_plot = !legend},
+            push!(ax, @pgf Plot({very_thick, color = bcolors[l], mark = "*", mark_size = "0.8pt", forget_plot = !legend},
                                 Coordinates([0; h["δ"]], A .* [0; h["stress"]])))
-            legend && push!(ax, LegendEntry("plane algorithm, B2, " * COMPARE_MESHES[l][3]))
+            legend && push!(ax, LegendEntry("flat-2, " * COMPARE_MESHES[l][3]))
         end
         for (k, (l, _, lbl)) in enumerate(COMPARE_MESHES)
             h = hu[l]
-            push!(ax, @pgf Plot({no_marks, thick, color = ucolors[k], forget_plot = !legend}, Coordinates([0; h["δ"]], A .* [0; h["stress"]])))
+            push!(ax, @pgf Plot({no_marks, thick, dashed, color = ucolors[k], forget_plot = !legend}, Coordinates([0; h["δ"]], A .* [0; h["stress"]])))
             legend && push!(ax, LegendEntry("unrelaxed \$W\$, " * lbl))
         end
         conv = hl[:, 7] .== 1
-        push!(ax, @pgf Plot({thick, color = "orange!90!black", mark = "*", mark_size = "1pt", forget_plot = !legend},
+        push!(ax, @pgf Plot({very_thick, color = "black", mark = "*", mark_size = "1pt", forget_plot = !legend},
                             Coordinates([0; hl[:, 2]], A .* [0; hl[:, 4]])))
         legend && push!(ax, LegendEntry("HROC (\$N=200\$), 18×2×1"))
-        push!(ax, @pgf Plot({only_marks, mark = "o", mark_size = "2pt", color = "orange!90!black", fill = "white", forget_plot = !legend},
+        push!(ax, @pgf Plot({only_marks, mark = "*", mark_size = "2pt", color = "black", mark_options = "{fill=white}", forget_plot = !legend},
                             Coordinates(hl[.!conv, 2], A .* hl[.!conv, 4])))
         legend && push!(ax, LegendEntry("HROC, not converged"))
         legend && for (j, i) in enumerate(stations)
@@ -258,7 +292,7 @@ function laminate_rve(nodes; N=40, ε=0.5, ratio=0.25)
 end
 
 # the faces of the deformed RVE seen from the specimen view (y = 0, x = 1, z = 1) as a flat-shaded Makie mesh
-const WELL_COLORS = ["#bdbdbd", "#1b9e77", "#d95f02", "#7570b3", "#e7298a", "#66a61e", "#e6ab02"]   # austenite, variants 1–6
+const WELL_COLORS = ["#bfbfbf", "#19d6cc", "#ebd339", "#4668df", "#940c01", "#e24209", "#78fe5a"]   # austenite, variants 1–6: samples of turbo at 0.30, 0.62, 0.12, 0.97, 0.84, 0.45
 function rve_mesh(rve; amplify=1.0)
     nodal_u = Dict{Int,Vec{3,Float64}}()
     for cell in CellIterator(rve.dh)
@@ -306,11 +340,29 @@ function rve_figure(nodes, path; N=24, ε=0.5, ratio=0.4, amplify=(1.0, 4.0), az
     return path
 end
 
+# One RVE alone, drawn as the insets of `microstructure_figure` (deformed, displacement amplified by `amplify`, projection
+# mesh shown, same view), as a trimmed PNG for composition in a pgfplots figure (the AFO indentation insets).
+# `size` in figure units: 360 gives the line width / cube size ratio of the dog-bone insets.
+function rve_png(nodes, path; N=24, ε=0.5, ratio=0.4, amplify=4.0, azimuth=1.62π, elevation=0.2π, size=(360, 360), px_per_unit=3)
+    fig = Mke.Figure(; size, figure_padding=0)
+    ax = Mke.Axis3(fig[1, 1]; aspect=:data, azimuth, elevation, perspectiveness=0.3, protrusions=0, viewmode=:fit)
+    Mke.hidedecorations!(ax); Mke.hidespines!(ax)
+    draw_rve!(ax, laminate_rve(nodes; N, ε, ratio); amplify)
+    Mke.save(path, fig; px_per_unit)
+    return trim(path)
+end
+# the cubes of a tree file (`trees`: name => heap index => (; F, ξ, leaf, well), e.g. written by
+# cualni_indentation/laminate_insets.jl; optional `layout` = (; N, ε, ratio)) as <dir>/<name>.png
+function render_rve_trees(file; dir=dirname(file), kw...)
+    d = load(file); layout = get(d, "layout", (;))
+    return [rve_png(nodes, joinpath(dir, name * ".png"); layout..., kw...) for (name, nodes) in d["trees"]]
+end
+
 # Deformed specimen coloured by the von Mises stress of the Cauchy stress (Gauss-point data), with the reconstructed
 # laminate of the Gauss points `picks` drawn above it (RVE displacement amplified by `amplify`, projection mesh shown) and connected to their positions. `data`: the export of
 # `export_final_state` (dogbone.jl) of the run, `m` its specimen.
 function microstructure_figure(m, data, picks, path; deform=10.0, vmrange=(0.0, 300.0), N=24, ratio=0.4, amplify=4.0, meshlines=true, azimuth=1.5π,
-                               elevation=0.2π, perspectiveness=0.6, size=(1800, 860))
+                               elevation=0.2π, perspectiveness=0.6, size=(1800, 860), printwidth=395.0, fontsize=9.0)
     nqp = getnquadpoints(m.cv)
     vals = permutedims(reshape(data["vm"], nqp, getncells(m.grid)))
     ds = FerriteViz.FEData(m.dh, data["u"]) |> FerriteViz.AddQuadraturePointData(QuadratureRule{RefHexahedron}(nqp == 27 ? 3 : 2), vals; output=:vm)
@@ -321,13 +373,14 @@ function microstructure_figure(m, data, picks, path; deform=10.0, vmrange=(0.0, 
         cc = CellCache(m.dh); reinit!(cc, c); reinit!(m.cv, cc)
         return data["X"][k] + deform*function_value(m.cv, q, data["u"][celldofs(cc)])
     end
+    f = fontsize*size[1]/printwidth   # figure units per printed pt × font size
     fig = Mke.Figure(; size, figure_padding=10)
     insets = Mke.GridLayout(fig[1, 1:2])
     ax = Mke.Axis3(fig[2, 1]; aspect=:data, azimuth, elevation, perspectiveness, viewmode=:fitzoom, protrusions=0)
     Mke.hidedecorations!(ax); Mke.hidespines!(ax)
     FerriteViz.solutionplot!(ax, ds; color=:vm, colormap=PAPER_CMAP, colorrange=vmrange)
     FerriteViz.meshplot!(ax, ds; plotnodes=false, linewidth=0.4, color="#d0d0d0")
-    Mke.Colorbar(fig[2, 2]; colormap=PAPER_CMAP, limits=vmrange, label="von Mises stress (MPa)", labelsize=20, ticklabelsize=16,
+    Mke.Colorbar(fig[2, 2]; colormap=PAPER_CMAP, limits=vmrange, label="von Mises stress (MPa)", labelsize=f, ticklabelsize=f, width=0.6f,
                  height=Mke.Relative(0.6), highclip=Mke.to_colormap(PAPER_CMAP)[end])
     iax = map(enumerate(picks)) do (j, k)
         nodes = data["trees"][k]
@@ -337,20 +390,21 @@ function microstructure_figure(m, data, picks, path; deform=10.0, vmrange=(0.0, 
         lbl = join([(w == 0 ? "A" : "V$w") * @sprintf(" %.2f", fr[w + 1]) for w in 0:6 if fr[w + 1] > 5e-3], ", ")
         nl = count(nd -> nd.leaf, values(nodes))
         a = Mke.Axis3(insets[1, j]; aspect=:data, azimuth=azimuth + 0.12π, elevation, perspectiveness=0.3, protrusions=(0, 0, 0, 40),
-                      title="($j)  $lbl\n$nl leaves, σᵥₘ = $(round(Int, data["vm"][k])) MPa", titlesize=15, titlegap=2)
+                      title="($j)", titlesize=f, titlefont=:regular, titlegap=2)   # phase fractions, leaves and stress: in the caption
+        @printf("(%d) %s, %d leaves, σ_vm = %d MPa\n", j, lbl, nl, round(Int, data["vm"][k]))
         Mke.hidedecorations!(a); Mke.hidespines!(a)
         draw_rve!(a, laminate_rve(nodes; N, ratio); amplify, meshlines)
         a
     end
     marks = [Mke.Point3f(xdef(k)) for k in picks]
-    sc = Mke.scatter!(ax, marks; color=:white, strokecolor=:black, strokewidth=1.5, markersize=14, overdraw=true)
-    Mke.text!(ax, marks; text=["$j" for j in eachindex(picks)], align=(:center, :bottom), offset=(0, 9), fontsize=20,
+    sc = Mke.scatter!(ax, marks; color=:white, strokecolor=:black, strokewidth=1.5, markersize=0.9f, overdraw=true)
+    Mke.text!(ax, marks; text=["$j" for j in eachindex(picks)], align=(:center, :bottom), offset=(0, 0.6f), fontsize=f,
               color=:white, strokecolor=:black, strokewidth=1, overdraw=true)
     Mke.rowsize!(fig.layout, 1, Mke.Relative(0.45)); Mke.rowgap!(fig.layout, 1, 0)
     present = sort(unique(nd.well for k in picks for nd in values(data["trees"][k]) if nd.leaf))
     Mke.Legend(fig[3, 1:2], [Mke.PolyElement(color=WELL_COLORS[w + 1]) for w in present], [w == 0 ? "austenite (A)" : "variant $w (V$w)" for w in present];
-               orientation=:horizontal, framevisible=false, labelsize=18)
-    amplify == 1 || Mke.Label(fig[4, 1:2], "displacements amplified: specimen ×$(round(Int, deform)), RVE ×$(round(Int, amplify))"; fontsize=18)
+               orientation=:horizontal, framevisible=false, labelsize=f, patchsize=(f, f))
+    amplify == 1 || Mke.Label(fig[4, 1:2], "displacements amplified: specimen ×$(round(Int, deform)), RVE ×$(round(Int, amplify))"; fontsize=f)
     # connectors from the bottom of each inset to its point (pixel space of the figure scene)
     Mke.update_state_before_display!(fig)
     for (j, a) in enumerate(iax)
