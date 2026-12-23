@@ -352,3 +352,9 @@ res_stvk = polish_comparison(W_STVK, W_STVK_rc, stvk_points, Ns_polish)
 gp_stvk_polish = polish_groupplot(res_stvk, stvk_points, Ns_polish)
 PGFPlotsX.save("STVK_polish_comparison.pdf", gp_stvk_polish, include_preamble=true)
 PGFPlotsX.save("STVK_polish_comparison.tex", gp_stvk_polish, include_preamble=false)
+
+############################################################
+# Plane kernel vs. discrete HROC (2D benchmarks, rank-one convexity defect, 3D Cu-Al-Ni)
+############################################################
+include(joinpath(@__DIR__, "plane_comparison.jl"))
+include(joinpath(@__DIR__, "line_plots.jl"))
