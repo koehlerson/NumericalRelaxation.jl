@@ -290,6 +290,113 @@ end
     bt = convexify(slp_pool, build_buffer(slp_pool), W_multi, F)
     @test isapprox(NumericalRelaxation.eval(bt, W_multi)[3], 0.0, atol=1e-6)
 
+    @testset "wells between the grid points" begin
+        # the envelope vanishes between the wells ±0.26 E₁₁, which the grid centred at F misses by up to h/2
+        W_two(F) = min(norm(F - 0.26*E(1,1))^2, norm(F + 0.26*E(1,1))^2)
+        value(slp, x) = NumericalRelaxation.eval(convexify(slp, build_buffer(slp), W_two, x*E(1,1)), W_two)[3]
+        xs = -0.25:0.05:0.25
+        grid = SharedLinePlanes(start, stop; GLcheck=false, h=0.05, L=0.6)
+        smooth = SharedLinePlanes(start, stop; GLcheck=false, h=0.05, L=0.6, refine=3, polish=true)
+        @test maximum(x -> value(grid, x), xs) > 5e-5
+        @test maximum(x -> value(smooth, x), xs) < 1e-8
+        # a well closer to F than h/2: the polish alone has no laminate to start from
+        @test value(SharedLinePlanes(start, stop; GLcheck=false, h=0.05, L=0.6, polish=true), 0.25) ≈ W_two(0.25*E(1,1))
+    end
+
+    @testset "laminates of infinite order" begin
+        # Tartar's T4: the tree is finite and has to attain the value of the grid nevertheless
+        T4 = [Tensor{2,2}((a, 0.0, 0.0, b)) for (a, b) in ((-3.0,-1.0), (-1.0,3.0), (3.0,1.0), (1.0,-3.0))]
+        W_T4(F) = minimum(norm(F - P)^2 for P in T4)
+        F = 0.3*E(1,1)
+        bt = convexify(slp, buffer, W_T4, F)
+        value = minimum(buffer.linehull[k][(end+1)÷2] for k in 1:buffer.nlines[])
+        @test isapprox(NumericalRelaxation.eval(bt, W_T4)[3], value, atol=1e-8)
+        @test NumericalRelaxation.checkintegrity(bt)
+    end
+
+    @testset "flats of dimension k" begin
+        A, B, C = E(1,1), E(2,2), E(2,1); F0 = zero(Tensor{2,2})
+        flatk(k, flats; kw...) = FlatK{k}(start, stop; GLcheck=false, h=0.25, planes=FixedFlats(flats), kw...)
+        function laminate(fk, W, F, xargs...)
+            bt = convexify(fk, build_buffer(fk), W, F, xargs...)
+            @test NumericalRelaxation.checkintegrity(bt)
+            return NumericalRelaxation.eval(bt, W, xargs...)[3]
+        end
+        # the four-well laminate uses three directions: one 3-flat contains it, no single plane does
+        @test laminate(flatk(3, [(A, B, C)]), W_fourwell, F0) < 1e-12
+        @test laminate(flatk(2, [(A, B)]), W_fourwell, F0) > 0.1
+        @test laminate(flatk(2, [(A, B), (A, C)]), W_fourwell, F0) < 1e-12        # shared line
+        # a flat of higher dimension contains the laminates of the lower ones
+        F = Tensor{2,2}((0.3, 0.1, -0.2, 0.4)); dirs = (A, B, C, E(1,2))
+        for W in (W_KSD, W_multi, W_fourwell)
+            values = [laminate(flatk(k, [dirs[1:k]]; maxlevel=12), W, F) for k in 1:4]
+            @test issorted(values; rev=true, lt=(x, y) -> x < y - 1e-8)
+            @test values[1] ≤ W(F)
+        end
+        # pools give all subsets of k directions; the polish works for every k
+        @test length(NumericalRelaxation.candidate_flats!(NTuple{3,typeof(F)}[], SVDCartesianPlanes(), F)) == binomial(6, 3)
+        fk = FlatK{3}(start, stop; GLcheck=false, h=0.5, refine=2, polish=true)
+        @test W_multi_rc(F) - 1e-10 ≤ laminate(fk, W_multi, F) < 1e-6
+        @test SharedLinePlanes === FlatK{2} && FlatK{2}(start, stop) isa SharedLinePlanes
+        @test_throws ArgumentError FlatK{5}(start, stop)
+        @test_throws ArgumentError laminate(FlatK{3}(start, stop; planes=CataloguePlanes([(A, B)])), W_KSD, F)
+    end
+
+    @testset "search over flats" begin
+        NR = NumericalRelaxation
+        F = Tensor{2,2}((0.3, 0.1, -0.2, 0.4)); pool = DirectionPoolPlanes([E(1,1), E(2,2), E(2,1), E(1,2)])
+        search(planes; kw...) = FlatSearch(start, stop; GLcheck=false, h=0.25, planes, npolish=4, kw...)
+        function laminate(fs, W, F; kw...)
+            buffer = build_buffer(fs); bt = convexify(fs, buffer, W, F; kw...)
+            @test NR.checkintegrity(bt)
+            @test sum(w*n for (n, w) in leaves_of(bt)) ≈ F atol=1e-10
+            @test NR._subtree_energy(bt, 1, W) ≈ buffer.energies[end]
+            @test issorted(buffer.energies; rev=true)
+            return buffer.energies
+        end
+        leaves_of(bt, i=1, w=1.0) = NR.haschildren(bt, i) ? [leaves_of(bt, NR.minus_idx(i), w*bt.nodes[NR.minus_idx(i)].ξ); leaves_of(bt, NR.plus_idx(i), w*bt.nodes[NR.plus_idx(i)].ξ)] : [(bt.nodes[i].F, w)]
+        # one plane does not contain the four-well laminate, its extensions do (without the search at the nodes)
+        fixed = FixedFlats([(E(1,1), E(2,2))]); catalogue = CataloguePlanes([(E(1,1), E(2,2)), (E(2,1), E(1,2))]; rotated=false)
+        F0 = zero(Tensor{2,2})
+        plane = convexify(FlatK{2}(start, stop; GLcheck=false, h=0.25, planes=fixed), build_buffer(FlatK{2}(start, stop; GLcheck=false, h=0.25, planes=fixed)), W_fourwell, F0)
+        @test NR._subtree_energy(plane, 1, W_fourwell) > 0.1
+        e = laminate(search(catalogue; kmax=3, nrefine=0), W_fourwell, F0)
+        @test length(e) == 2 && e[2] < 1e-10
+        for (W, lower) in ((W_multi, W_multi_rc(F)), (W_KSD, -Inf))
+            e = laminate(search(pool; kmax=4), W, F)
+            @test length(e) == 3       # also if no plane lowers W (W_KSD on this grid)
+            @test lower - 1e-10 ≤ e[end] ≤ W(F)
+            @test length(laminate(search(pool; kmax=4), W, F; kmax=2)) == 1
+        end
+        @test length(NR._extend_flats!(NTuple{3,typeof(F)}[], [(E(1,1), E(2,2)), (E(1,1), E(2,1))], fill([E(1,1), E(2,2), E(2,1), E(1,2)], 2))) == 3
+        # the directions of a catalogue are rotated by the nodes of the laminate
+        R = Tensor{2,2}((cos(0.1), sin(0.1), -sin(0.1), cos(0.1))); I2 = one(F); rotating = CataloguePlanes([(E(1,1), E(2,1))]; reference=false)
+        bt = NR._make_tree(typeof(F), 1); node(G, w) = NR.BinaryLaminationTreeNode(G, 0.0, w, 0)
+        NR._setnode!(bt, 1, node(I2, 1.0)); NR._setnode!(bt, NR.minus_idx(1), node(R, 0.5)); NR._setnode!(bt, NR.plus_idx(1), node(2I2 - R, 0.5))
+        R2 = (2I2 - R)/sqrt(det(2I2 - R))       # rotation of the second node
+        dirs = NR._node_directions(rotating, I2, bt, 4, 0.05)
+        @test length(NR._node_directions(rotating, I2, bt, 0, 0.05)) == 2 && length(dirs) == 6
+        A = (2I2 - 2R)/norm(2I2 - 2R)
+        @test NR._current_flat((E(1,1), E(2,1)), bt)[1] ≈ A
+        @test any(D -> D ≈ R ⋅ E(1,1), dirs) && any(D -> D ≈ R2 ⋅ E(1,1), dirs)
+        @test_throws ArgumentError search(pool; kmax=1)
+    end
+
+    @testset "device kernels" begin
+        # the kernels on the CPU backend of KernelAbstractions against the loops on the host
+        backend = NumericalRelaxation.KernelAbstractions.get_backend(zeros(1))
+        W_scaled(F, c) = c*W_multi(F)
+        F = Tensor{2,2}((0.3, 0.1, -0.2, 0.4))
+        for k in 1:4
+            kw = (; GLcheck=true, h=0.5, refine=1, maxlevel=6)
+            host = FlatK{k}(start, stop; kw...); device = FlatK{k}(start, stop; kw..., backend, batch=4*27^k)   # several batches
+            bh, bd = build_buffer(host), build_buffer(device)
+            th, td = convexify(host, bh, W_scaled, F, 2.0), convexify(device, bd, W_scaled, F, 2.0)
+            @test bh.lines ≈ bd.lines && bh.capped ≈ bd.capped
+            @test NumericalRelaxation.eval(th, W_scaled, 2.0)[3] ≈ NumericalRelaxation.eval(td, W_scaled, 2.0)[3] atol=1e-12
+        end
+    end
+
     @testset "microstructure catalogue" begin
         ξ, η, ζ = 1.0425, 0.0194, 0.9178
         frames = ((1,2,3,+1), (1,2,3,-1), (2,1,3,+1), (2,1,3,-1), (3,1,2,+1), (3,1,2,-1))

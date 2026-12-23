@@ -38,7 +38,7 @@ for (W, Wrc, ename) in defect_energies
     # flat-k against flat-2 (best single plane of the same 15 planes, same box and h: the relaxed planes of the flat-k buffer at F)
     # and against the exact envelope on the slice
     vk2 = tmap(() -> (slp = SharedLinePlanes(F2_start, F2_stop; h=defect_h, GLcheck=false); buf = build_buffer(slp); c = (length(buf.s)+1)÷2;
-                      F -> (bt = convexify(slp, buf, W, F); v2 = min(W(F), minimum(buf.U[p][c, c] for p in eachindex(buf.planes)));
+                      F -> (bt = convexify(slp, buf, W, F); v2 = min(W(F), minimum(buf.lines[c, 1, p] for p in eachindex(buf.planes)));
                             NumericalRelaxation.eval(bt, W)[3] - v2)), vec(defect_pts))
     vk = tmap(flatk_factory(W), vec(defect_pts)); ex = Wrc.(vec(defect_pts))
     @printf("  %-22s flat-k - flat-2: min %.2e, max %.2e; flat-k error: max %.2e, mean %.2e\n", ename, minimum(vk2), maximum(vk2),

@@ -13,4 +13,20 @@ NumericalRelaxation.convexify!
 NumericalRelaxation.HROC
 NumericalRelaxation.convexify(hroc::HROC,buffer::HROCBuffer,W::FUN,F::T1,xargs::Vararg{Any,XN}) where {T1,FUN,XN}
 NumericalRelaxation.convexify(prev_F,prev_bt::BinaryLaminationTree,hroc::HROC,buffer::HROCBuffer,constraint,irr,W::FUN,F::T1,xargs::Vararg{Any,XN}) where {T1,FUN,XN}
+NumericalRelaxation.FlatK
+NumericalRelaxation.SharedLinePlanes
+NumericalRelaxation.FlatKBuffer
+NumericalRelaxation.FlatSearch
+NumericalRelaxation.FlatSearchBuffer
+NumericalRelaxation.SharedLinePlanesBuffer
+NumericalRelaxation.SVDCartesianPlanes
+NumericalRelaxation.DirectionPoolPlanes
+NumericalRelaxation.CataloguePlanes
+NumericalRelaxation.FixedFlats
+NumericalRelaxation.candidate_flats!
+NumericalRelaxation.relax_flats!
+NumericalRelaxation.laminates
+NumericalRelaxation.microstructure_catalogue
+NumericalRelaxation.twin_solutions
+NumericalRelaxation.convexify(fk::NumericalRelaxation.FlatK,buffer::NumericalRelaxation.FlatKBuffer,W::FUN,F::Tensor{2},xargs::Vararg{Any,XN}) where {FUN,XN}
 ```

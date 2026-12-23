@@ -8,6 +8,8 @@ using AbstractTrees
 using Interpolations
 using LinearAlgebra
 using JuMP, HiGHS
+import KernelAbstractions
+using KernelAbstractions: @kernel, @index, @Const
 
 abstract type AbstractConvexification end
 abstract type AbstractConvexificationBuffer end
@@ -15,6 +17,8 @@ abstract type AbstractConvexificationBuffer end
 include("utils.jl")
 include("convexify.jl")
 include("planes.jl")
+include("flats.jl")
+include("flatsearch.jl")
 include("derivative.jl")
 include("export.jl")
 
