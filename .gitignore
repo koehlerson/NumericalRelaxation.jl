@@ -1,2 +1,6 @@
 /Manifest.toml
 docs/build/
+
+# figures written into the package root by the scripts in test/
+/*.pdf
+/*.tex
