@@ -32,7 +32,7 @@ subtree of the node (which is itself refined with `recursion - 1`). The laminate
 The grid is centred at ``\boldsymbol{F}`` and moves with it, so a well at a fixed deformation gradient lies up to `h/2` away from the nearest grid point.
 The value then ripples along a loading path with period ``h`` and an amplitude of order ``h^2``. Two options remove this grid error:
 `refine` adds the points ``\pm h/2, \dots, \pm h/2^{\mathtt{refine}}`` to the abscissae, so that a well closer to ``\boldsymbol{F}`` than the spacing is still found
-(otherwise the grid returns ``W(\boldsymbol{F})`` there), and `polish` (`true` or an optimizer such as [`BFGS`](@ref)) minimizes the energy of the grid laminate over its
+(otherwise the grid returns ``W(\boldsymbol{F})`` there), and `polish` (`true` for [`LaminateBFGS`](@ref), or an optimizer such as [`BFGS`](@ref)) minimizes the energy of the grid laminate over its
 rank-one directions and leaf offsets at fixed topology. The grid laminate is kept if the polish does not lower the energy, so the value stays an upper bound.
 [`laminates`](@ref) returns the unpolished laminates.
 
@@ -81,7 +81,7 @@ function FlatK{K}(start::Tensor{2,dimp,T}, stop::Tensor{2,dimp,T}; planes=SVDCar
                   h=0.05, maxlevel=10, GLcheck=true, maxsweeps=200, tol=1e-10, recursion=0,
                   refine=0, polish=nothing, backend=nothing, batch=2^26) where {K,dimp,T}
     K isa Int && 1 ≤ K ≤ dimp^2 || throw(ArgumentError("flats of dimension k = $K do not exist in $dimp×$dimp matrices, 1 ≤ k ≤ $(dimp^2)"))
-    opt = _polish_optimizer(polish)
+    opt = polish === true ? LaminateBFGS() : _polish_optimizer(polish)
     return FlatK{K,dimp,T,typeof(planes),typeof(opt),typeof(backend)}(planes, T(L), T(h), maxlevel, GLcheck, collect(start.data), collect(stop.data),
                                                                       maxsweeps, T(tol), recursion, refine, opt, backend, batch)
 end

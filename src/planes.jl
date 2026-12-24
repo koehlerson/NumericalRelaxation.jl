@@ -161,14 +161,16 @@ Planes of zero-energy laminates of a multiwell energy whose martensite wells are
 austenite well is stress free at the identity. For every compatible twin system ``\boldsymbol{Q}\boldsymbol{U}_j - \boldsymbol{U}_i = \boldsymbol{a} \otimes \boldsymbol{n}`` and every twin
 fraction ``\lambda`` at which the twinned martensite ``\boldsymbol{M} = \boldsymbol{U}_i + \lambda \boldsymbol{a} \otimes \boldsymbol{n}`` is compatible with the austenite,
 ``\boldsymbol{R}\boldsymbol{M} - \boldsymbol{I} = \boldsymbol{b} \otimes \boldsymbol{m}``, the planes ``(\boldsymbol{b}\otimes\boldsymbol{m}, \boldsymbol{R}\boldsymbol{a}\otimes\boldsymbol{n})`` (habit plane with twins) and
-``(\boldsymbol{a}\otimes\boldsymbol{n}, \boldsymbol{b}\otimes\boldsymbol{m})`` (twins with habit plane) are stored. The catalogue depends on the wells only, not on the evaluation point.
+``(\boldsymbol{a}\otimes\boldsymbol{n}, \boldsymbol{b}\otimes\boldsymbol{m})`` (twins with habit plane) are stored. For a pair of wells without any habit plane, e.g. the compound twins of a
+cubic-to-orthorhombic transformation, the plane of its two twin systems is stored. The catalogue depends on the wells only, not on the evaluation point.
 """
 function microstructure_catalogue(Us::AbstractVector{<:Tensor{2,3,T}}; reference=true, rotated=true, tol=1e-6) where T
-    planes = NTuple{2,Tensor{2,3,T,9}}[]
+    planes = NTuple{2,Tensor{2,3,T,9}}[]; without_habit = NTuple{2,Tensor{2,3,T,9}}[]
     I3 = one(Tensor{2,3,T})
     for i in eachindex(Us), j in eachindex(Us)
         i == j && continue
-        for (Q, a, n) in twin_solutions(Us[i], Us[j]; tol)
+        twins = twin_solutions(Us[i], Us[j]; tol); habit = false
+        for (Q, a, n) in twins
             an = a ⊗ n
             λ₂(λ) = eigvals(Symmetric(Matrix(tdot(Us[i] + λ * an))))[2] - 1
             for (lo, hi) in ((0.0, 0.5), (0.5, 1.0))
@@ -177,13 +179,17 @@ function microstructure_catalogue(Us::AbstractVector{<:Tensor{2,3,T}}; reference
                     mid = (lo + hi) / 2
                     sign(λ₂(mid)) == sign(λ₂(lo)) ? (lo = mid) : (hi = mid)
                 end
-                M = Us[i] + (lo + hi) / 2 * an
+                M = Us[i] + (lo + hi) / 2 * an; habit = true
                 for (R, b, m) in twin_solutions(I3, M; tol=1e-8)
                     bm = b ⊗ m; Ran = R ⋅ an
                     push!(planes, (bm / norm(bm), Ran / norm(Ran)), (an / norm(an), bm / norm(bm)))
                 end
             end
         end
+        if !habit && length(twins) == 2
+            A, B = (a ⊗ n for (_, a, n) in twins)
+            push!(without_habit, (A / norm(A), B / norm(B)))
+        end
     end
-    return CataloguePlanes(planes, reference, rotated)
+    return CataloguePlanes([planes; without_habit], reference, rotated)
 end

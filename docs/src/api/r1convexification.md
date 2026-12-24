@@ -18,6 +18,10 @@ NumericalRelaxation.SharedLinePlanes
 NumericalRelaxation.FlatKBuffer
 NumericalRelaxation.FlatSearch
 NumericalRelaxation.FlatSearchBuffer
+NumericalRelaxation.BranchSearch
+NumericalRelaxation.BranchSearchBuffer
+NumericalRelaxation.LaminateBFGS
+NumericalRelaxation.convexify(bs::NumericalRelaxation.BranchSearch,buffer::NumericalRelaxation.BranchSearchBuffer,W::FUN,F::Tensor{2,3,T,N},xargs::Vararg{Any,XN}) where {FUN,T,N,XN}
 NumericalRelaxation.SharedLinePlanesBuffer
 NumericalRelaxation.SVDCartesianPlanes
 NumericalRelaxation.DirectionPoolPlanes

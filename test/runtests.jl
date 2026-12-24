@@ -333,6 +333,10 @@ end
             @test issorted(values; rev=true, lt=(x, y) -> x < y - 1e-8)
             @test values[1] ≤ W(F)
         end
+        # the default polish never ends above the BFGS polish of the offsets, also for an energy with kinks
+        for W in (W_KSD, W_fourwell), G in (F, Tensor{2,2}((0.6, -0.3, 0.2, 0.7)))
+            @test laminate(flatk(2, [(A, B), (A, C)]; polish=true), W, G) ≤ laminate(flatk(2, [(A, B), (A, C)]; polish=BFGS()), W, G) + 1e-12
+        end
         # pools give all subsets of k directions; the polish works for every k
         @test length(NumericalRelaxation.candidate_flats!(NTuple{3,typeof(F)}[], SVDCartesianPlanes(), F)) == binomial(6, 3)
         fk = FlatK{3}(start, stop; GLcheck=false, h=0.5, refine=2, polish=true)
@@ -399,7 +403,7 @@ end
 
     @testset "microstructure catalogue" begin
         ξ, η, ζ = 1.0425, 0.0194, 0.9178
-        frames = ((1,2,3,+1), (1,2,3,-1), (2,1,3,+1), (2,1,3,-1), (3,1,2,+1), (3,1,2,-1))
+        frames = ((1,2,3,+1), (1,2,3,-1), (1,3,2,+1), (1,3,2,-1), (2,3,1,+1), (2,3,1,-1))     # the six orthorhombic variants
         Us = map(frames) do (i, j, k, s)
             a = (basevec(Vec{3}, i) + s*basevec(Vec{3}, j))/√2; b = basevec(Vec{3}, k); c = (basevec(Vec{3}, i) - s*basevec(Vec{3}, j))/√2
             (ξ + η)*(a ⊗ a) + ζ*(b ⊗ b) + (ξ - η)*(c ⊗ c)
@@ -410,7 +414,10 @@ end
         @test isapprox(Q' ⋅ Q, one(Q), atol=1e-10) && det(Q) > 0
         @test isapprox(Q ⋅ Us[5] - Us[1], a ⊗ n, atol=1e-10)
         catalogue = microstructure_catalogue(collect(Us))
-        @test length(catalogue.planes) == 256
+        # 384 planes with habit planes and the planes of the compound twins 1-2, 3-4 and 5-6, which have none
+        @test length(catalogue.planes) == 390
+        dirs = [D for P in catalogue.planes for D in P]
+        @test all(maximum(D -> abs(D ⊡ (a ⊗ n))/norm(a ⊗ n), dirs) > 1 - 1e-8 for i in 1:6 for j in 1:6 if i != j for (_, a, n) in twin_solutions(Us[i], Us[j]; tol=1e-6))
         # frame-indifferent multiwell energy with stress-free wells at I and Uᵢ
         W_wells(F) = min(norm(tdot(F) - one(F))^2, minimum(norm(tdot(F) - tdot(U))^2 for U in Us))
         I3 = one(Tensor{2,3})
@@ -419,6 +426,31 @@ end
         bt = convexify(slp3, build_buffer(slp3), W_wells, Ftwin)
         @test NumericalRelaxation.eval(bt, W_wells)[3] < 1e-2 * W_wells(Ftwin)
         @test NumericalRelaxation.checkintegrity(bt)
+
+        # search for branches with free directions; twins, compound twins and a rotated frame have zero energy
+        NR = NumericalRelaxation
+        bs = BranchSearch(I3 - 0.3*ones(Tensor{2,3}), I3 + 0.3*ones(Tensor{2,3}); wells=[I3, Us...]); buffer = build_buffer(bs)
+        leaves(bt, i=1, w=1.0) = NR.haschildren(bt, i) ? [leaves(bt, 2i, w*(1 - bt.nodes[2i+1].ξ)); leaves(bt, 2i+1, w*bt.nodes[2i+1].ξ)] : [(w, bt.nodes[i].F)]
+        rankone(bt, i=1) = !NR.haschildren(bt, i) || (NR.svdvals(Matrix(bt.nodes[2i+1].F - bt.nodes[2i].F))[2] < 1e-10 && rankone(bt, 2i) && rankone(bt, 2i+1))
+        Q2, a2, n2 = first(twin_solutions(Us[1], Us[2]; tol=1e-6)); R = Tensor{2,3}((cos(0.1), sin(0.1), 0.0, -sin(0.1), cos(0.1), 0.0, 0.0, 0.0, 1.0))
+        for G in (Ftwin, Us[1] + 0.3*(a2 ⊗ n2), R ⋅ Ftwin)
+            b = convexify(bs, buffer, W_wells, G)
+            @test NR._subtree_energy(b, 1, W_wells) < 1e-12 && buffer.status == :optimal
+            @test sum(w*H for (w, H) in leaves(b)) ≈ G && rankone(b)
+        end
+        # between wells without a common twin the laminate lies below the one of the planes; the well itself stays a point
+        G = (Us[1] + Us[5])/2; b = convexify(bs, buffer, W_wells, G)
+        flat = SharedLinePlanes(I3 - 0.3*ones(Tensor{2,3}), I3 + 0.3*ones(Tensor{2,3}); planes=catalogue, L=0.3, h=0.015, polish=true)
+        @test 0 < NR._subtree_energy(b, 1, W_wells) < NR._subtree_energy(convexify(flat, build_buffer(flat), W_wells, G), 1, W_wells)
+        @test sum(w*H for (w, H) in leaves(b)) ≈ G && rankone(b)
+        @test !NR.haschildren(convexify(bs, buffer, W_wells, Us[3]), 1)
+        # gradient of the laminate energy, and a vanishing branch that must not stop the polish
+        L = NR._free(typeof(G), NR._nested(b)); e = NR._Energy(bs.admissible, W_wells, nothing, ()); work = NR._LaminateWork(G); g = similar(L.x)
+        x = L.x .+ 1e-3 .* sin.(eachindex(L.x)); NR._laminate_energy!(work, e, L, x, G, g); f(x) = NR._laminate_energy!(work, e, L, x, G)
+        @test g ≈ [(f(x .+ 1e-6 .* (eachindex(x) .== i)) - f(x .- 1e-6 .* (eachindex(x) .== i)))/2e-6 for i in eachindex(x)] atol=1e-6
+        S = NR._Split{typeof(G)}; T = a ⊗ n
+        sliver = S(0.45, 1.05*T, S(1e-14, 0.1*T, nothing, nothing), nothing)
+        @test NR._polish_nested(e, sliver, Ftwin, LaminateBFGS())[1] < 1e-12
     end
 end
 

@@ -13,7 +13,7 @@
 ############################################################
 
 @doc raw"""
-    FlatSearch(start::Tensor{2,dim}, stop::Tensor{2,dim}; planes, kmax=4, h=0.05, refine=0, beam=4, npolish=8, nrefine=2, rounds=3, minweight=0.05, nrotations=4, hnode=2h, refinenode=2, polish=BFGS(), kwargs...)
+    FlatSearch(start::Tensor{2,dim}, stop::Tensor{2,dim}; planes, kmax=4, h=0.05, refine=0, beam=4, npolish=8, nrefine=2, rounds=3, minweight=0.05, nrotations=4, hnode=2h, refinenode=2, polish=LaminateBFGS(), kwargs...)
 
 Rank-one convexification on flats of increasing dimension ``k = 2, \dots, k_{\max}``. The first stage relaxes the candidate `planes`
 like [`SharedLinePlanes`](@ref). Every further stage extends the `beam` best flats of the previous one by each rank-one direction of `planes`
@@ -42,7 +42,7 @@ struct FlatSearch{S<:Tuple,N<:FlatK{2},O<:AbstractPolishOptimizer,M,T} <: Abstra
 end
 
 function FlatSearch(start::Tensor{2,dimp,T}, stop::Tensor{2,dimp,T}; planes, kmax::Int=4, h=0.05, refine=0, beam=4, npolish=8, nrefine::Int=2, rounds::Int=3, minweight=0.05, nrotations::Int=4, hnode=2first(h), refinenode=2,
-                    polish=BFGS(), maxlevel::Int=10, maxsweeps::Int=200, kwargs...) where {dimp,T}
+                    polish=LaminateBFGS(), maxlevel::Int=10, maxsweeps::Int=200, kwargs...) where {dimp,T}
     kmax ≥ 2 || throw(ArgumentError("the search starts with planes, kmax ≥ 2"))
     M = kmax - 1
     per_stage(x) = x isa Tuple ? (length(x) == M ? x : throw(ArgumentError("$M stages, but $(length(x)) entries in $x"))) : ntuple(_ -> x, M)
