@@ -227,9 +227,11 @@ end
 # lamination levels where the Legendre–Hadamard condition fails (in every evaluation), the branch search where that is not enough (full search)
 cualni_elliptic(; kw...) = (I3 = one(Tensor{2,3}); O = ones(Tensor{2,3});
     EllipticRelaxation(cualni_planes(; kw...); branches=BranchSearch(I3 - O, I3 + O; wells=[I3, CuAlNi_U...], maxleaves=24, maxlevel=10)))
-function relaxed_point(F, prev, full, er::EllipticRelaxation, buf, Wfun; kw...)
+# `reseed`: compare with the habit-plane seeds also without the search over the planes. On the T-2b dog bone they gave the energy of the
+# full search at 1940 of 1944 points, for 1 % of its time
+function relaxed_point(F, prev, full, er::EllipticRelaxation, buf, Wfun; reseed=false, kw...)
     start = prev isa AbstractVector ? (isempty(prev) ? nothing : first(prev)) : prev
-    r = relax(er, buf, Wfun, F; start, seeds = start === nothing || full ? seed_templates(F, Wfun) : (), search=full)
+    r = relax(er, buf, Wfun, F; start, seeds = start === nothing || full || reseed ? seed_templates(F, Wfun) : (), search=full)
     return r.W, r.P, r.𝔸, r.laminate, NR.haschildren(r.laminate, 1) ? Any[r.laminate] : Any[]
 end
 

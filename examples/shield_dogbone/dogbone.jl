@@ -47,6 +47,8 @@ Base.@kwdef struct DogboneSetup
     search::Symbol = :step
     # plane searches per increment. The first one is at the start of the increment, the others follow the converged iterations and end when a
     # search leaves the state in equilibrium. With 2 the relaxed energy is still far from settled (6 % on a coarse T-2b dog bone)
+    # material = :elliptic: the rounds compare with the habit-plane seeds only, until the state stays in equilibrium, and then search the planes
+    # to confirm it; `maxrounds` counts both
     maxrounds::Int = 2
     maxit::Int = 40
     # global solver: :newton (K shifted by μ M until positive definite), :gradient (M-preconditioned steepest descent)
@@ -167,10 +169,10 @@ end
 # 3D: the relaxed energy at the full deformation gradient F (specimen frame). Without continuation every evaluation is
 # a full search (grid laminate, polished to full depth, against the habit-plane seeds and W itself).
 function update_point!(gp::GaussPoint, F::Tensor{2,3}, Q, full, slp, buf, Wfun, p; everywhere=false, continuation=true, nfamilies=1, repair=false,
-                       repair_cont=false)
+                       repair_cont=false, rk...)
     prev = continuation && !isempty(gp.families) ? gp.families : nothing
     search = !continuation || (full && (prev !== nothing || everywhere))
-    W, P, 𝔸, bt, fams = relaxed_point(Q ⋅ F ⋅ Q', prev, search, slp, buf, Wfun; nfamilies, repair, repair_cont)
+    W, P, 𝔸, bt, fams = relaxed_point(Q ⋅ F ⋅ Q', prev, search, slp, buf, Wfun; nfamilies, repair, repair_cont, rk...)
     if !(all(isfinite, P) && all(isfinite, 𝔸))
         DOGBONE_BAD[] = (; F, prev, P, 𝔸, bt)
         error("non-finite stress or tangent at a Gauss point, see DOGBONE_BAD[]")
@@ -261,7 +263,8 @@ function assemble_h1(m)
     return M
 end
 
-function run_dogbone(s::DogboneSetup)
+# `start = (; u, δ)`: begin at the displacements u of the grip displacement δ (e.g. from the output of another run) instead of the unloaded state
+function run_dogbone(s::DogboneSetup; start=nothing)
     mkpath(s.outdir)
     m = build_dogbone(s)
     Q = specimen_frame_face(s.axis, s.face)
@@ -340,16 +343,26 @@ function run_dogbone(s::DogboneSetup)
         its = nn = nd = 0; relres = Inf; μprev = 0.0; τ = 1.0; stagnated = false
         Sm = Vector{Float64}[]; Ym = Vector{Float64}[]   # L-BFGS pairs, cleared after every plane search
         nrounds = s.maxrounds + DOGBONE_REPAIR_CONT[]
+        cheap = s.material === :elliptic; planes = !cheap   # does this round search the planes?
         for round in 1:nrounds   # plane search at the start and after convergence (last round of DOGBONE_REPAIR_CONT: light repair)
             empty!(Sm); empty!(Ym)
             deformation_gradients!(F2s, m, u)
             if DOGBONE_REPAIR_CONT[] && round == nrounds
                 tf += @elapsed update_points!(gps, F2s, Q, false, slp, Wfun, p; continuation=cont, nfamilies=s.nfamilies, repair_cont=true)
+            elseif !planes
+                tf += @elapsed update_points!(gps, F2s, Q, false, slp, Wfun, p; continuation=cont, reseed=true)
             else
                 tf += @elapsed update_points!(gps, F2s, Q, true, slp, Wfun, p; everywhere, continuation=cont, nfamilies=s.nfamilies, repair=s.repair)
             end
             Π0 = assemble_reg!(K, r, u, un); relres = relative_residual()
-            if round > 1 && (relres < s.rtol || stagnated && relres < s.rtol_stag)
+            DOGBONE_VERBOSE[] && @printf("    round %d (%s): Π = %.8e  |r|/|f| = %.1e\n", round, planes ? "planes" : "seeds", Π0, relres)
+            settled = round > 1 && (relres < s.rtol || stagnated && relres < s.rtol_stag)
+            if cheap && settled && !planes && round < nrounds
+                planes = true
+                continue
+            end
+            cheap && (planes = false)
+            if settled
                 (round == nrounds || !DOGBONE_REPAIR_CONT[]) && break
                 continue   # converged after the search: on to the light repair
             end
@@ -434,6 +447,7 @@ function run_dogbone(s::DogboneSetup)
     # grip-displacement control (the crosshead in the experiment) with step cutting: an increment that does not
     # converge within `maxit` iterations is undone and halved, down to `mincut` of the nominal increment
     δ = 0.0; step = 0
+    start === nothing || (u .= start.u; δ = start.δ*(1 - 1e-8))   # so that an increment to the same δ is still solved
     for δt in Lfree .* targets
         Δn = δt - δ; Δ = Δn
         while abs(δt - δ) > 1e-12

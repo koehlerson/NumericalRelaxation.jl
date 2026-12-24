@@ -29,6 +29,12 @@ Only the chemical energy Δw is calibrated, on the T-1b plateau of the dog bone.
   convexified-damage) or Newton with the descent where K is indefinite; both converge much slower here. The strain is
   taken over the parallel gauge length: transformation runs in fronts that a shorter extensometer only sees once they
   cross it.
+  `material = :elliptic` (3D) uses the package's `EllipticRelaxation` instead: laminates with free volume fractions and jumps and further
+  lamination levels where the relaxed tangent fails the Legendre–Hadamard condition. With `maxrounds` large enough (e.g. 60) an increment
+  ends only when neither the habit-plane seeds nor the plane search change the state. The default `maxrounds = 2` of the other materials
+  stops earlier: on a coarse T-2b dog bone (12 × 2 × 1 quadratic elements, δ = 0.164 mm) its energy is 5 % higher and its stress
+  135 MPa instead of 123 MPa. The equilibrium still depends on the load path (123 MPa with four increments, 130 MPa with eight).
+  `run_dogbone(s; start = (; u, δ))` begins at the field of another run.
 - `compare.jl`: the digitized data and the comparison plots.
 - `run.jl`: calibration of Δw on the T-1b dog bone and the three tests; writes `output/` (VTU per step,
   `shield_comparison.jld2`, `shield_comparison.pdf/.tex`).
