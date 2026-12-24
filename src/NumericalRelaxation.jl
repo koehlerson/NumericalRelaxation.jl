@@ -20,6 +20,7 @@ include("planes.jl")
 include("flats.jl")
 include("flatsearch.jl")
 include("branchsearch.jl")
+include("elliptic.jl")
 include("derivative.jl")
 include("export.jl")
 

@@ -7,6 +7,7 @@ export
     FlatK,
     FlatSearch,
     BranchSearch,
+    EllipticRelaxation,
     LaminateBFGS,
     SharedLinePlanes,
     SVDCartesianPlanes,
@@ -33,12 +34,15 @@ export
     FlatKBuffer,
     FlatSearchBuffer,
     BranchSearchBuffer,
+    EllipticRelaxationBuffer,
     SharedLinePlanesBuffer,
     PolyConvexificationBuffer,
     build_buffer,
 #convexification functions
     convexify,
     convexify!,
+    relax,
+    acoustic_minimum,
 #higher dimensional entities
     GradientGrid,
     GradientGridBuffered,

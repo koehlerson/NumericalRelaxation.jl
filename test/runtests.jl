@@ -451,6 +451,35 @@ end
         S = NR._Split{typeof(G)}; T = a ⊗ n
         sliver = S(0.45, 1.05*T, S(1e-14, 0.1*T, nothing, nothing), nothing)
         @test NR._polish_nested(e, sliver, Ftwin, LaminateBFGS())[1] < 1e-12
+
+        # Legendre–Hadamard test and further lamination levels where the laminate of the planes fails it
+        er = EllipticRelaxation(slp3; branches=bs); eb = build_buffer(er)
+        for G in (G, 0.6*Us[1] + 0.4*Us[3], 0.5*I3 + 0.3*Us[1] + 0.2*Us[4])
+            v0 = NR._subtree_energy(convexify(slp3, eb.planes, W_wells, G), 1, W_wells); r = relax(er, eb, W_wells, G)
+            @test r.W ≤ v0 + 1e-12 && r.λ > -1e-3 && NR._subtree_energy(r.laminate, 1, W_wells) ≈ r.W
+            @test sum(w*H for (w, H) in leaves(r.laminate)) ≈ G && rankone(r.laminate)
+            # continued without a search: stress and tangent against differences of the relaxed energy (larger steps reach further splits)
+            H = 1e-6*Tensor{2,3}((i, j) -> sin(3i + j)); q(s) = relax(er, eb, W_wells, G + s*H; start=r.laminate, search=false)
+            @test r.P ⊡ H ≈ (q(1).W - q(-1).W)/2 rtol=1e-5
+            @test norm((q(1).P - q(-1).P)/2 - r.𝔸 ⊡ H) < 1e-3*norm(r.𝔸 ⊡ H)
+        end
+        # the gradient next to the Hessian belongs to the point itself, and Newton ends at a stationary point
+        NR._laminate_energy!(work, e, L, x, G, g); Lx = NR._FreeLaminate(L.l, L.r, L.k, x)
+        @test NR._laminate_hessian(e, Lx, G)[2] ≈ g rtol=1e-12
+        Lt = NR._free(typeof(G), NR._laminate_tangent(e, NR._nested(b), G)[2])
+        @test maximum(abs, NR._laminate_hessian(e, Lt, G)[2]) < 1e-9
+        r = relax(er, eb, W_wells, Us[3]); @test r.W < 1e-14 && !NR.haschildren(r.laminate, 1)
+    end
+end
+
+@testset "acoustic_minimum" begin
+    for dim in (2, 3)
+        δ(i, j) = i == j; a = Vec{dim}(i -> cos(i)); a /= norm(a); n = Vec{dim}(i -> sin(2i)); n /= norm(n); D = a ⊗ n
+        # |H|² - c (D : H)² has the acoustic minimum 2 - 2c along D
+        𝔸 = Tensor{4,dim}((i, j, k, l) -> 2.0*δ(i, k)*δ(j, l)) - 6.0*(D ⊗ D)
+        λ, b, m = acoustic_minimum(𝔸)
+        @test λ ≈ -4 atol=1e-6
+        @test abs((b ⊗ m) ⊡ D) ≈ 1 atol=1e-6
     end
 end
 

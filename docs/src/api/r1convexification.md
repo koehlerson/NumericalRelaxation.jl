@@ -21,6 +21,10 @@ NumericalRelaxation.FlatSearchBuffer
 NumericalRelaxation.BranchSearch
 NumericalRelaxation.BranchSearchBuffer
 NumericalRelaxation.LaminateBFGS
+NumericalRelaxation.EllipticRelaxation
+NumericalRelaxation.EllipticRelaxationBuffer
+NumericalRelaxation.relax
+NumericalRelaxation.acoustic_minimum
 NumericalRelaxation.convexify(bs::NumericalRelaxation.BranchSearch,buffer::NumericalRelaxation.BranchSearchBuffer,W::FUN,F::Tensor{2,3,T,N},xargs::Vararg{Any,XN}) where {FUN,T,N,XN}
 NumericalRelaxation.SharedLinePlanesBuffer
 NumericalRelaxation.SVDCartesianPlanes

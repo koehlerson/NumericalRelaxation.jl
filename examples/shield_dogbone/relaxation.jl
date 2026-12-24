@@ -81,6 +81,16 @@ function seeded_trees(F, slp, Wfun; nseed=3, ξ0=0.02)
     end
     return out
 end
+# the same candidates before the polish
+function seed_templates(F, Wfun; nseed=3, ξ0=0.02)
+    P = Tensors.gradient(Wfun, F); WF = Wfun(F); S = svd(Matrix(F)); RF = Tensor{2,3}(S.U*S.Vt); cands = Tuple{Float64,Int}[]
+    for (k, t) in enumerate(cualni_templates)
+        H = RF ⋅ t.H; T = RF ⋅ t.T; F⁺ = F + H
+        g = (1 - t.λ)*Wfun(F⁺ - t.λ*T) + t.λ*Wfun(F⁺ + (1 - t.λ)*T) - WF - P ⊡ H
+        g < 0 && push!(cands, (g, k))
+    end
+    return [(t = cualni_templates[k]; template_tree(F, RF ⋅ t.H, RF ⋅ t.T, t.λ, ξ0, Wfun)) for (_, k) in sort(cands)[1:min(nseed, end)]]
+end
 function seeded_tree(F, slp, Wfun; kw...)
     trees = seeded_trees(F, slp, Wfun; kw...)
     return isempty(trees) ? nothing : trees[argmin([tree_energy(t, Wfun) for t in trees])]
@@ -211,6 +221,16 @@ function relaxed_point(F, prev, full, slp, buf, Wfun; nfamilies=1, stabilize=fal
     end
     _, P, W = NR.eval(best, Wfun)
     return W, P, 𝔸, best, fams
+end
+
+# The relaxation with elliptic tangents of the package (`EllipticRelaxation`): laminates continued with free volume fractions and jumps, further
+# lamination levels where the Legendre–Hadamard condition fails (in every evaluation), the branch search where that is not enough (full search)
+cualni_elliptic(; kw...) = (I3 = one(Tensor{2,3}); O = ones(Tensor{2,3});
+    EllipticRelaxation(cualni_planes(; kw...); branches=BranchSearch(I3 - O, I3 + O; wells=[I3, CuAlNi_U...], maxleaves=24, maxlevel=10)))
+function relaxed_point(F, prev, full, er::EllipticRelaxation, buf, Wfun; kw...)
+    start = prev isa AbstractVector ? (isempty(prev) ? nothing : first(prev)) : prev
+    r = relax(er, buf, Wfun, F; start, seeds = start === nothing || full ? seed_templates(F, Wfun) : (), search=full)
+    return r.W, r.P, r.𝔸, r.laminate, NR.haschildren(r.laminate, 1) ? Any[r.laminate] : Any[]
 end
 
 # copy of the laminate without branches of vanishing volume fraction (a node whose child has ξ ≈ 0 is replaced by the

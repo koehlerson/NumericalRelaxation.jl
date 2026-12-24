@@ -6,7 +6,7 @@
 ############################################################
 
 """
-    LaminateBFGS(; maxiter=400, gtol=1e-9, ftol=1e-13, H0=1e-3, prune=(1e-5, 1e-3), alternative=BFGS())
+    LaminateBFGS(; maxiter=400, gtol=1e-9, ftol=1e-13, H0=1e-3, prune=(1e-5, 1e-3), alternative=BFGS(fallback=CompassSearch(maxsweeps=500)))
 
 Polish of a laminate at fixed topology over the volume fraction and the rank-one jump `b ⊗ n` of every split, the default of
 [`FlatK`](@ref) with `polish=true`. In contrast to [`BFGS`](@ref), whose offsets end in an infinite wall at zero, the volume fraction is
@@ -21,7 +21,7 @@ Base.@kwdef struct LaminateBFGS <: AbstractPolishOptimizer
     ftol::Float64 = 1e-13
     H0::Float64 = 1e-3
     prune::NTuple{2,Float64} = (1e-5, 1e-3)
-    alternative::Union{Nothing,BFGS} = BFGS()
+    alternative::Union{Nothing,BFGS} = BFGS(fallback=CompassSearch(maxsweeps=500))
 end
 
 # Laminate in topological order (children after their parent). The parameters of inner node i start at x[k[i]]: (θ, b, n), where ξ = sin²θ is the

@@ -26,7 +26,7 @@ Base.@kwdef struct DogboneSetup
     nfamilies::Int = 1                # laminate families kept and continued per Gauss point (dim = 3)
     repair::Bool = false              # dim = 3: rank-one convexity repair at non-elliptic points after each full search
     # dim = 3: energy at the Gauss points. :relaxed (shared-line planes with the catalogue, polished), :hroc (the
-    # package's HROC, pointwise, no continuation) or :unrelaxed (W itself; microstructure only through the mesh)
+    # package's HROC, pointwise, no continuation), :elliptic (EllipticRelaxation) or :unrelaxed (W itself; microstructure only through the mesh)
     material::Symbol = :relaxed
     hroc_points::Int = 1000           # grid points per rank-one line (:hroc)
     Lgauge::Float64 = 20.0            # parallel gauge length (mm)
@@ -45,6 +45,9 @@ Base.@kwdef struct DogboneSetup
     # laminates are continued), :stepall (as :step, but at every point) or :always (at every point in every evaluation,
     # Newton iterations and line-search trials)
     search::Symbol = :step
+    # plane searches per increment. The first one is at the start of the increment, the others follow the converged iterations and end when a
+    # search leaves the state in equilibrium. With 2 the relaxed energy is still far from settled (6 % on a coarse T-2b dog bone)
+    maxrounds::Int = 2
     maxit::Int = 40
     # global solver: :newton (K shifted by μ M until positive definite), :gradient (M-preconditioned steepest descent)
     # or :fallback (Newton where K is positive definite, the descent where it is not); M is the H¹ metric. :lbfgs is
@@ -264,7 +267,8 @@ function run_dogbone(s::DogboneSetup)
     Q = specimen_frame_face(s.axis, s.face)
     slp = s.material === :hroc ? HROC(one(Tensor{2,3}) - 0.3ones(Tensor{2,3}), one(Tensor{2,3}) + 0.3ones(Tensor{2,3});
                                       GLcheck=true, n_convexpoints=s.hroc_points, maxlevel=10) :
-          s.material === :unrelaxed ? Unrelaxed() : cualni_planes(; h=s.h)
+          s.material === :unrelaxed ? Unrelaxed() :
+          s.material === :elliptic ? cualni_elliptic(; h=s.h) : cualni_planes(; h=s.h)
     p = s.p; Wfun = F -> W_CuAlNi(F, p)
     always = s.search === :always; everywhere = s.search !== :step; cont = s.continuation; dim = s.dim
     nq = getncells(m.grid)*getnquadpoints(m.cv)
@@ -335,18 +339,18 @@ function run_dogbone(s::DogboneSetup)
         apply!(u, m.ch)
         its = nn = nd = 0; relres = Inf; μprev = 0.0; τ = 1.0; stagnated = false
         Sm = Vector{Float64}[]; Ym = Vector{Float64}[]   # L-BFGS pairs, cleared after every plane search
-        nrounds = DOGBONE_REPAIR_CONT[] ? 3 : 2
-        for round in 1:nrounds   # plane search at transformed points at the start and after convergence (3: light repair)
+        nrounds = s.maxrounds + DOGBONE_REPAIR_CONT[]
+        for round in 1:nrounds   # plane search at the start and after convergence (last round of DOGBONE_REPAIR_CONT: light repair)
             empty!(Sm); empty!(Ym)
             deformation_gradients!(F2s, m, u)
-            if round == 3
+            if DOGBONE_REPAIR_CONT[] && round == nrounds
                 tf += @elapsed update_points!(gps, F2s, Q, false, slp, Wfun, p; continuation=cont, nfamilies=s.nfamilies, repair_cont=true)
             else
                 tf += @elapsed update_points!(gps, F2s, Q, true, slp, Wfun, p; everywhere, continuation=cont, nfamilies=s.nfamilies, repair=s.repair)
             end
             Π0 = assemble_reg!(K, r, u, un); relres = relative_residual()
             if round > 1 && (relres < s.rtol || stagnated && relres < s.rtol_stag)
-                round == nrounds && break
+                (round == nrounds || !DOGBONE_REPAIR_CONT[]) && break
                 continue   # converged after the search: on to the light repair
             end
             stagnated = false
